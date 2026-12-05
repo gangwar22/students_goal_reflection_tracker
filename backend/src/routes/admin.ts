@@ -1,0 +1,1266 @@
+import { Router, Request, Response } from "express";
+import db from "../lib/db";
+import { hashPassword, requireAdmin, requireStaff } from "../lib/auth";
+import { calculateReflectionStreak, getTodayString, getWeekBoundaries } from "../lib/date-utils";
+import { statusFromScore } from "../lib/ai-engine";
+import { runWeeklyAnalysisForWeek } from "../lib/analysis-service";
+import { runScheduledJob } from "../lib/cron-jobs";
+import { sendEmailNotification } from "../lib/notifications";
+import {
+  canStaffAccessStudent,
+  getStaffAllowedSchools,
+  inferBatchSchool,
+  normalizeSchool,
+  normalizeSchoolList,
+  SCHOOL_META,
+} from "../lib/schools";
+
+const router = Router();
+
+async function getScopedStudentIds(
+  staffUser: NonNullable<Express.Request["user"]>
+): Promise<string[] | null> {
+  if (staffUser.role !== "mentor") return null;
+  const allStudents = await db.user.findMany({
+    where: { role: "student" },
+    select: {
+      id: true,
+      selectedSchool: true,
+      allowedSchools: true,
+      batch: { select: { school: true, name: true, track: true } },
+    },
+  });
+  return allStudents.filter((s) => canStaffAccessStudent(staffUser, s)).map((s) => s.id);
+}
+
+// GET /api/admin/overview
+router.get("/overview", requireStaff, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const settings = await db.systemSetting.findFirst();
+    const minGoals = settings?.minWeeklyGoals || 3;
+    const { weekStart, weekEnd } = getWeekBoundaries(
+      undefined,
+      "Asia/Kolkata",
+      settings?.lockTime || "Monday 23:59"
+    );
+
+    const scopedIds = await getScopedStudentIds(user);
+    const studentWhere: any = { role: "student" };
+    if (scopedIds !== null) {
+      studentWhere.id = { in: scopedIds };
+    }
+
+    const students = await db.user.findMany({
+      where: studentWhere,
+      select: { id: true },
+    });
+    const studentIds = students.map((s) => s.id);
+    const totalStudents = students.length;
+
+    const activeStudentIds = await db.dailyGoal.findMany({
+      where: {
+        userId: { in: studentIds },
+        goalDate: { gte: weekStart, lte: weekEnd },
+      },
+      select: { userId: true },
+      distinct: ["userId"],
+    });
+
+    const weeksWithGoals = await db.week.findMany({
+      where: {
+        userId: { in: studentIds },
+        weekStart,
+      },
+      include: {
+        _count: { select: { goals: true } },
+      },
+    });
+    const studentsWithMinGoals = weeksWithGoals.filter((w) => w._count.goals >= minGoals).length;
+    const weeklyGoalComplianceRate =
+      totalStudents > 0 ? Math.round((studentsWithMinGoals / totalStudents) * 100) : 0;
+
+    const generatedReportsCount = await db.weeklyReport.count({
+      where: { status: "done", userId: { in: studentIds } },
+    });
+    const failedReportsCount = await db.weeklyReport.count({
+      where: { status: "failed", userId: { in: studentIds } },
+    });
+    const totalAttempts = generatedReportsCount + failedReportsCount;
+    const reportSuccessRate =
+      totalAttempts > 0 ? Math.round((generatedReportsCount / totalAttempts) * 100) : 100;
+
+    const ratedReports = await db.weeklyReport.findMany({
+      where: {
+        userId: { in: studentIds },
+        fairnessRating: { in: ["fair", "unfair"] },
+      },
+      select: { fairnessRating: true },
+    });
+    const fairCount = ratedReports.filter((r) => r.fairnessRating === "fair").length;
+    const fairnessRate =
+      ratedReports.length > 0 ? Math.round((fairCount / ratedReports.length) * 100) : null;
+
+    const reportsThisWeek = await db.weeklyReport.findMany({
+      where: {
+        userId: { in: studentIds },
+        status: "done",
+        week: { weekStart },
+      },
+      select: { overallPercent: true },
+    });
+    const avgWeeklyPercent =
+      reportsThisWeek.length > 0
+        ? Math.round(reportsThisWeek.reduce((acc, r) => acc + r.overallPercent, 0) / reportsThisWeek.length)
+        : 0;
+
+    const totalDailyGoalsThisWeek = await db.dailyGoal.count({
+      where: {
+        userId: { in: studentIds },
+        goalDate: { gte: weekStart, lte: weekEnd },
+      },
+    });
+    const totalReflectedThisWeek = await db.reflection.count({
+      where: {
+        dailyGoal: {
+          userId: { in: studentIds },
+          goalDate: { gte: weekStart, lte: weekEnd },
+        },
+      },
+    });
+    const reflectionCompletionRate =
+      totalDailyGoalsThisWeek > 0
+        ? Math.round((totalReflectedThisWeek / totalDailyGoalsThisWeek) * 100)
+        : 0;
+
+    const pendingDisputesCount = await db.dispute.count({
+      where: { status: "pending", userId: { in: studentIds } },
+    });
+
+    const recentReports = await db.weeklyReport.findMany({
+      where: { userId: { in: studentIds } },
+      take: 8,
+      orderBy: { generatedAt: "desc" },
+      include: {
+        user: { select: { id: true, name: true, email: true } },
+        week: true,
+      },
+    });
+
+    res.json({
+      metrics: {
+        totalStudents,
+        activeThisWeek: activeStudentIds.length,
+        averageWeeklyPercent: avgWeeklyPercent,
+        reflectionCompletionRate,
+        weeklyGoalComplianceRate,
+        reportSuccessRate,
+        fairnessRate,
+        fairnessVotes: ratedReports.length,
+        reportsGenerated: generatedReportsCount,
+        reportsFailed: failedReportsCount,
+        pendingDisputes: pendingDisputesCount,
+        currentWeek: `${weekStart} to ${weekEnd}`,
+      },
+      recentReports,
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/admin/students
+router.get("/students", requireStaff, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const batchId = req.query.batch as string | undefined;
+    const riskOnly = req.query.risk === "true";
+    const searchQuery = (req.query.q as string) || "";
+    const todayStr = getTodayString();
+
+    const scopedIds = await getScopedStudentIds(user);
+    const where: any = { role: "student" };
+    if (batchId) where.batchId = batchId;
+    if (scopedIds !== null) {
+      where.id = { in: scopedIds };
+    }
+
+    if (searchQuery.trim()) {
+      where.OR = [
+        { name: { contains: searchQuery.trim(), mode: "insensitive" } },
+        { email: { contains: searchQuery.trim(), mode: "insensitive" } },
+      ];
+    }
+
+    const students = await db.user.findMany({
+      where,
+      include: {
+        batch: true,
+        weeklyReports: {
+          where: { status: "done" },
+          orderBy: { generatedAt: "desc" },
+          take: 4,
+        },
+        dailyGoals: {
+          orderBy: { goalDate: "desc" },
+          take: 30,
+          include: { reflection: true },
+        },
+      },
+      orderBy: { name: "asc" },
+    });
+
+    const studentRows = students.map((s) => {
+      const latestReport = s.weeklyReports[0];
+      const weeklyPercent = latestReport ? Math.round(latestReport.overallPercent) : null;
+
+      const past2Reports = s.weeklyReports.slice(0, 2);
+      const lowScoresFor2Weeks =
+        past2Reports.length >= 2 && past2Reports.every((r) => r.overallPercent < 40);
+
+      const lastDaily = s.dailyGoals[0];
+      const lastActiveDate = lastDaily ? lastDaily.goalDate : null;
+
+      let inactiveDays = 999;
+      if (lastActiveDate) {
+        const lastDate = new Date(lastActiveDate);
+        const today = new Date(todayStr);
+        inactiveDays = Math.floor((today.getTime() - lastDate.getTime()) / (1000 * 60 * 60 * 24));
+      }
+
+      const streak = calculateReflectionStreak(s.dailyGoals, s.timezone || "Asia/Kolkata");
+
+      const isAtRisk =
+        (weeklyPercent !== null && weeklyPercent < 40) ||
+        lowScoresFor2Weeks ||
+        inactiveDays >= 3;
+
+      let riskReason = "";
+      if (lowScoresFor2Weeks) {
+        riskReason = "Weekly % below 40 for 2 consecutive weeks";
+      } else if (weeklyPercent !== null && weeklyPercent < 40) {
+        riskReason = "Weekly % below 40%";
+      } else if (inactiveDays >= 3) {
+        riskReason = `No entries for ${inactiveDays >= 999 ? "ever" : `${inactiveDays} days`}`;
+      }
+
+      let monthlyPercent: number | null = null;
+      if (s.weeklyReports.length > 0) {
+        const sum = s.weeklyReports.reduce((acc, r) => acc + r.overallPercent, 0);
+        monthlyPercent = Math.round(sum / s.weeklyReports.length);
+      }
+
+      return {
+        id: s.id,
+        name: s.name,
+        email: s.email,
+        batchName: s.batch?.name || "Unassigned",
+        mentorId: s.mentorId,
+        weeklyPercent,
+        monthlyPercent,
+        streak,
+        lastActive: lastActiveDate || "Never",
+        inactiveDays,
+        isAtRisk,
+        riskReason,
+        isActive: s.isActive,
+      };
+    });
+
+    const filtered = riskOnly ? studentRows.filter((s) => s.isAtRisk) : studentRows;
+    res.json({ students: filtered });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/admin/students/:id
+router.get("/students/:id", requireStaff, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const studentId = String(req.params.id);
+    const student = await db.user.findUnique({
+      where: { id: studentId },
+      include: {
+        batch: true,
+        weeks: {
+          orderBy: { weekStart: "desc" },
+          include: {
+            goals: {
+              orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+              include: {
+                dailyGoals: {
+                  include: { reflection: true },
+                },
+              },
+            },
+            reports: { orderBy: { generatedAt: "desc" } },
+          },
+        },
+        monthlyReports: { orderBy: { month: "desc" } },
+        learnings: { orderBy: { date: "desc" }, take: 40 },
+      },
+    });
+
+    if (!student) {
+      res.status(404).json({ error: "Student not found" });
+      return;
+    }
+
+    if (user.role === "mentor" && !canStaffAccessStudent(user, student)) {
+      res.status(403).json({ error: "Forbidden: You do not have school access for this student." });
+      return;
+    }
+
+    const mentorComments = await db.mentorComment.findMany({
+      where: { studentId },
+      orderBy: { createdAt: "desc" },
+    });
+
+    await db.auditLog.create({
+      data: {
+        actorId: user.id,
+        action: "view_student_detail",
+        entity: "user",
+        entityId: studentId,
+        metaJson: JSON.stringify({ studentEmail: student.email }),
+      },
+    });
+
+    res.json({ student, mentorComments });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/admin/students/:id/nudge
+router.post("/students/:id/nudge", requireStaff, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const student = await db.user.findUnique({
+      where: { id: String(req.params.id) },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        selectedSchool: true,
+        allowedSchools: true,
+        batch: { select: { school: true, name: true, track: true } },
+      },
+    });
+
+    if (!student) {
+      res.status(404).json({ error: "Student not found" });
+      return;
+    }
+
+    if (user.role === "mentor" && !canStaffAccessStudent(user, student)) {
+      res.status(403).json({ error: "Forbidden: You do not have school access for this student." });
+      return;
+    }
+
+    const customMessage =
+      req.body?.message?.trim() ||
+      `Hi ${student.name}, ${user.name} (${user.role}) sent you a check-in nudge. Please log your daily goals and evening reflection today!`;
+
+    const emailed = await sendEmailNotification(
+      student.email,
+      "ReflectAI: Program Check-in Reminder",
+      `<p>${customMessage}</p>`
+    );
+
+    const notification = await db.notification.create({
+      data: {
+        userId: student.id,
+        title: "Check-In Nudge from Program Staff",
+        type: "reminder",
+        content: customMessage,
+        link: "/app/today",
+        channel: emailed ? "email" : "in-app",
+      },
+    });
+
+    await db.auditLog.create({
+      data: {
+        actorId: user.id,
+        action: "nudge_at_risk_student",
+        entity: "user",
+        entityId: student.id,
+        metaJson: JSON.stringify({ studentEmail: student.email, emailed }),
+      },
+    });
+
+    res.json({
+      success: true,
+      message: `Check-in nudge sent to ${student.name} (${emailed ? "Email + In-App" : "In-App Notification"}).`,
+      notification,
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/admin/batches
+router.get("/batches", requireStaff, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const mentorSchools = getStaffAllowedSchools(user);
+    const batches = await db.batch.findMany({
+      include: {
+        users: {
+          where: { role: "student" },
+          include: {
+            weeklyReports: {
+              orderBy: { generatedAt: "desc" },
+              take: 1,
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const visibleBatches =
+      mentorSchools !== null
+        ? batches.filter((b) => mentorSchools.includes(inferBatchSchool(b)))
+        : batches;
+
+    const batchStats = visibleBatches.map((b) => {
+      const studentCount = b.users.length;
+      let scoreSum = 0;
+      let scoredStudentsCount = 0;
+
+      for (const st of b.users) {
+        const rep = st.weeklyReports[0];
+        if (rep) {
+          scoreSum += rep.overallPercent;
+          scoredStudentsCount++;
+        }
+      }
+
+      const avgPercent = scoredStudentsCount > 0 ? Math.round(scoreSum / scoredStudentsCount) : 0;
+
+      return {
+        id: b.id,
+        name: b.name,
+        school: inferBatchSchool(b),
+        track: b.track,
+        startDate: b.startDate,
+        endDate: b.endDate,
+        studentCount,
+        averagePercent: avgPercent,
+      };
+    });
+
+    res.json({ batches: batchStats });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/admin/batches
+router.post("/batches", requireStaff, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const { name, school, track, description, levelOrder, prerequisiteTrack, startDate, endDate } = req.body;
+    if (!name || !String(name).trim()) {
+      res.status(400).json({ error: "Batch name is required" });
+      return;
+    }
+
+    const batchSchool = normalizeSchool(school) || "SOP";
+    const mentorSchools = getStaffAllowedSchools(user);
+    if (mentorSchools !== null && !mentorSchools.includes(batchSchool)) {
+      res.status(403).json({ error: `Forbidden: You do not have access to school ${batchSchool}.` });
+      return;
+    }
+
+    const batch = await db.batch.create({
+      data: {
+        name: String(name).trim(),
+        school: batchSchool,
+        track: track || (batchSchool === "SOF" ? "Financial Accounting" : batchSchool === "SOB" ? "Business Management" : "Full Stack"),
+        description: description?.trim() || null,
+        levelOrder: Number(levelOrder) || 1,
+        prerequisiteTrack: prerequisiteTrack?.trim() || null,
+        startDate: new Date(startDate || new Date()),
+        endDate: new Date(endDate || new Date(Date.now() + 90 * 24 * 60 * 60 * 1000)),
+      },
+    });
+
+    res.json({ batch });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// PATCH /api/admin/batches
+router.patch("/batches", requireStaff, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const { id, name, school, track, startDate, endDate } = req.body;
+    if (!id) {
+      res.status(400).json({ error: "Batch id is required" });
+      return;
+    }
+
+    const existing = await db.batch.findUnique({ where: { id: String(id) } });
+    if (!existing) {
+      res.status(404).json({ error: "Batch not found" });
+      return;
+    }
+    const mentorSchools = getStaffAllowedSchools(user);
+    const parsedSchool = normalizeSchool(school);
+    if (
+      mentorSchools !== null &&
+      (!mentorSchools.includes(inferBatchSchool(existing)) ||
+        (parsedSchool && !mentorSchools.includes(parsedSchool)))
+    ) {
+      res.status(403).json({ error: "Forbidden: You can only manage batches in your assigned school." });
+      return;
+    }
+
+    const data: any = {};
+    if (name && String(name).trim()) data.name = String(name).trim();
+    if (parsedSchool) data.school = parsedSchool;
+    if (track) data.track = String(track).trim();
+    if (startDate) data.startDate = new Date(startDate);
+    if (endDate) data.endDate = new Date(endDate);
+
+    const batch = await db.batch.update({
+      where: { id: String(id) },
+      data,
+    });
+    res.json({ batch });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// DELETE /api/admin/batches
+router.delete("/batches", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const id = req.query.id as string | undefined;
+    if (!id) {
+      res.status(400).json({ error: "Batch id is required" });
+      return;
+    }
+    await db.user.updateMany({ where: { batchId: id }, data: { batchId: null } });
+    await db.batch.delete({ where: { id } });
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/admin/disputes
+router.get("/disputes", requireStaff, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const scopedIds = await getScopedStudentIds(user);
+    const where: any = scopedIds !== null ? { userId: { in: scopedIds } } : {};
+
+    const disputes = await db.dispute.findMany({
+      where,
+      include: {
+        user: { select: { id: true, name: true, email: true } },
+        goalScore: {
+          include: {
+            dailyGoal: {
+              include: {
+                reflection: true,
+                weeklyGoal: true,
+              },
+            },
+            report: true,
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    res.json({ disputes });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/admin/disputes/:id
+router.post("/disputes/:id", requireStaff, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const disputeId = String(req.params.id);
+    const { action, overrideScore, adminNotes } = req.body;
+
+    const dispute = await db.dispute.findUnique({
+      where: { id: disputeId },
+      include: {
+        goalScore: {
+          include: {
+            report: {
+              include: {
+                week: {
+                  include: {
+                    goals: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
+                  },
+                },
+              },
+            },
+            dailyGoal: true,
+          },
+        },
+      },
+    });
+
+    if (!dispute) {
+      res.status(404).json({ error: "Dispute not found" });
+      return;
+    }
+
+    const scopedIds = await getScopedStudentIds(user);
+    if (scopedIds !== null && !scopedIds.includes(dispute.userId)) {
+      res.status(403).json({ error: "Forbidden: You do not have school access for this student." });
+      return;
+    }
+
+    const weekId = dispute.goalScore.report.weekId;
+
+    if (action === "reject") {
+      const updatedDispute = await db.dispute.update({
+        where: { id: disputeId },
+        data: {
+          status: "rejected",
+          resolvedBy: user.name,
+          resolvedAt: new Date(),
+          adminNotes: adminNotes?.trim() || "Dispute reviewed and original AI score upheld.",
+        },
+      });
+
+      await db.notification.create({
+        data: {
+          userId: dispute.userId,
+          title: "Score Dispute Reviewed",
+          type: "alert",
+          content: `Your score dispute was reviewed. Decision: Score upheld. Note: ${adminNotes || "No change made."}`,
+          link: `/app/reports?weekId=${weekId}`,
+        },
+      });
+
+      res.json({ dispute: updatedDispute, message: "Dispute rejected" });
+      return;
+    }
+
+    const settings = await db.systemSetting.findFirst();
+    const achievedThreshold = settings?.scoreThresholdAchieved ?? 80;
+    const partialThreshold = settings?.scoreThresholdPartial ?? 40;
+
+    const newScore = Math.max(0, Math.min(100, Number(overrideScore)));
+    const newStatus = statusFromScore(newScore, achievedThreshold, partialThreshold);
+
+    await db.goalScore.update({
+      where: { id: dispute.goalScoreId },
+      data: {
+        score: newScore,
+        status: newStatus,
+        reason: `[Override by ${user.name}] ${dispute.goalScore.reason}`,
+      },
+    });
+
+    const reportId = dispute.goalScore.reportId;
+    const allScoresForReport = await db.goalScore.findMany({
+      where: { reportId },
+      include: { dailyGoal: true },
+    });
+
+    let reportData: any = {};
+    try {
+      reportData = JSON.parse(dispute.goalScore.report.reportJson);
+    } catch {}
+
+    const prevGoalsById = new Map<string, any>(
+      Array.isArray(reportData.goals) ? reportData.goals.map((g: any) => [g.goal_id, g]) : []
+    );
+
+    const weeklyGoals = dispute.goalScore.report.week.goals;
+    let weightedScoreSum = 0;
+    let totalWeight = 0;
+    const updatedRollups: any[] = [];
+
+    for (const wg of weeklyGoals) {
+      const linkedDailyScores = allScoresForReport.filter((s) => s.dailyGoal.weeklyGoalId === wg.id);
+
+      let rolledScore = 0;
+      let rolledStatus = "no_evidence";
+      let reason = prevGoalsById.get(wg.id)?.reason || "No daily actions linked.";
+
+      if (linkedDailyScores.length > 0) {
+        const sum = linkedDailyScores.reduce((acc, s) => acc + s.score, 0);
+        rolledScore = Math.min(100, Math.round(sum / linkedDailyScores.length));
+        rolledStatus = statusFromScore(rolledScore, achievedThreshold, partialThreshold);
+        reason = `Average of ${linkedDailyScores.length} daily score(s): ${linkedDailyScores
+          .map((s) => s.reason)
+          .slice(0, 2)
+          .join(" | ")}`;
+      }
+
+      const weight = wg.weight || 1;
+      weightedScoreSum += weight * rolledScore;
+      totalWeight += weight;
+
+      updatedRollups.push({
+        goal_id: wg.id,
+        title: wg.title,
+        score: rolledScore,
+        status: rolledStatus,
+        reason,
+        weight,
+        category: wg.category,
+      });
+    }
+
+    const recalculatedPercent =
+      totalWeight > 0 ? Math.round((weightedScoreSum / totalWeight) * 10) / 10 : 0;
+
+    const steps = updatedRollups.map((r) => ({
+      goalId: r.goal_id,
+      title: r.title,
+      weight: r.weight,
+      score: r.score,
+      product: r.weight * r.score,
+    }));
+
+    reportData.overall_percent = recalculatedPercent;
+    reportData.breakdown = {
+      hasPlan: weeklyGoals.length > 0,
+      formula:
+        totalWeight > 0
+          ? `(${steps.map((s) => `${s.weight} × ${s.score}`).join(" + ")}) ÷ ${totalWeight} = ${recalculatedPercent}%`
+          : "No goals with weight to calculate",
+      totalWeight,
+      weightedScoreSum,
+      calculatedPercent: recalculatedPercent,
+      steps,
+    };
+    reportData.goals = updatedRollups;
+
+    await db.weeklyReport.update({
+      where: { id: reportId },
+      data: {
+        overallPercent: recalculatedPercent,
+        reportJson: JSON.stringify(reportData),
+      },
+    });
+
+    const updatedDispute = await db.dispute.update({
+      where: { id: disputeId },
+      data: {
+        status: "resolved",
+        overrideScore: newScore,
+        resolvedBy: user.name,
+        resolvedAt: new Date(),
+        adminNotes:
+          adminNotes?.trim() ||
+          `Score updated to ${newScore}%. Weekly score recalculated to ${recalculatedPercent}%.`,
+      },
+    });
+
+    await db.notification.create({
+      data: {
+        userId: dispute.userId,
+        title: "Score Dispute Resolved",
+        type: "dispute_resolved",
+        content: `Your score dispute was resolved! Score updated to ${newScore}%. Weekly total recalculated to ${recalculatedPercent}%.`,
+        link: `/app/reports?weekId=${weekId}`,
+      },
+    });
+
+    await db.auditLog.create({
+      data: {
+        actorId: user.id,
+        action: "override_disputed_score",
+        entity: "dispute",
+        entityId: disputeId,
+        metaJson: JSON.stringify({
+          originalScore: dispute.goalScore.score,
+          newScore,
+          recalculatedPercent,
+        }),
+      },
+    });
+
+    res.json({
+      success: true,
+      message: `Dispute resolved. Score updated to ${newScore}%, weekly total recalculated to ${recalculatedPercent}%.`,
+      dispute: updatedDispute,
+      recalculatedPercent,
+    });
+  } catch (error: any) {
+    console.error("Dispute resolution error:", error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/admin/reports
+router.get("/reports", requireStaff, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const statusFilter = req.query.status as string | undefined;
+    const q = ((req.query.q as string) || "").trim().toLowerCase();
+
+    const where: any = {};
+    if (statusFilter && ["done", "failed", "pending"].includes(statusFilter)) {
+      where.status = statusFilter;
+    }
+
+    const scopedIds = await getScopedStudentIds(user);
+    if (scopedIds !== null) {
+      where.userId = { in: scopedIds };
+    }
+
+    const reports = await db.weeklyReport.findMany({
+      where,
+      orderBy: { generatedAt: "desc" },
+      take: 100,
+      include: {
+        user: { select: { id: true, name: true, email: true } },
+        week: { select: { id: true, weekStart: true, weekEnd: true, status: true } },
+      },
+    });
+
+    const filtered = q
+      ? reports.filter(
+          (r) =>
+            r.user?.name.toLowerCase().includes(q) ||
+            r.user?.email.toLowerCase().includes(q) ||
+            r.week?.weekStart.includes(q)
+        )
+      : reports;
+
+    res.json({ reports: filtered });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/admin/reports
+router.post("/reports", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const job = req.body?.job || "weekly_analysis";
+    const results = await runScheduledJob(job, user.id);
+    res.json({ success: true, results });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/admin/reports/:id/rerun
+router.post("/reports/:id/rerun", requireStaff, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const reportId = String(req.params.id);
+    const existingReport = await db.weeklyReport.findUnique({ where: { id: reportId } });
+
+    if (!existingReport) {
+      res.status(404).json({ error: "Report not found" });
+      return;
+    }
+
+    const scopedIds = await getScopedStudentIds(user);
+    if (scopedIds !== null && !scopedIds.includes(existingReport.userId)) {
+      res.status(403).json({ error: "Forbidden: You do not have school access for this student." });
+      return;
+    }
+
+    const { report } = await runWeeklyAnalysisForWeek({
+      weekId: existingReport.weekId,
+      actorId: user.id,
+      existingReportId: reportId,
+      isRerun: true,
+    });
+
+    res.json({
+      success: true,
+      message: `Analysis rerun successfully. Recalculated score: ${report.overallPercent}%`,
+      report,
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/admin/settings
+router.get("/settings", requireAdmin, async (_req: Request, res: Response) => {
+  try {
+    let settings = await db.systemSetting.findFirst();
+    if (!settings) {
+      settings = await db.systemSetting.create({
+        data: {
+          minWeeklyGoals: 3,
+          maxWeeklyGoals: 10,
+          lockTime: "Monday 23:59",
+          reminderTime: "20:00",
+          scoreThresholdAchieved: 80,
+          scoreThresholdPartial: 40,
+          promptVersion: "v1.2",
+          aiProvider: "auto",
+          leaderboardEnabled: true,
+        },
+      });
+    }
+    res.json({ settings });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/admin/settings
+router.post("/settings", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const {
+      minWeeklyGoals,
+      maxWeeklyGoals,
+      lockTime,
+      reminderTime,
+      scoreThresholdAchieved,
+      scoreThresholdPartial,
+      promptVersion,
+      aiProvider,
+      leaderboardEnabled,
+    } = req.body;
+
+    const existingSettings = await db.systemSetting.findFirst();
+    const payload = {
+      minWeeklyGoals: Number(minWeeklyGoals) || 3,
+      maxWeeklyGoals: Number(maxWeeklyGoals) || 10,
+      lockTime: lockTime || "Monday 23:59",
+      reminderTime: reminderTime || "20:00",
+      scoreThresholdAchieved: Number(scoreThresholdAchieved) || 80,
+      scoreThresholdPartial: Number(scoreThresholdPartial) || 40,
+      promptVersion: promptVersion || "v1.2",
+      aiProvider: aiProvider || "auto",
+      leaderboardEnabled: leaderboardEnabled !== undefined ? Boolean(leaderboardEnabled) : true,
+    };
+
+    const updated = existingSettings
+      ? await db.systemSetting.update({ where: { id: existingSettings.id }, data: payload })
+      : await db.systemSetting.create({ data: payload });
+
+    await db.auditLog.create({
+      data: {
+        actorId: user.id,
+        action: "update_system_settings",
+        entity: "system_settings",
+        entityId: updated.id,
+        metaJson: JSON.stringify(updated),
+      },
+    });
+
+    res.json({ settings: updated, message: "Settings saved successfully" });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/admin/users
+router.get("/users", requireAdmin, async (_req: Request, res: Response) => {
+  try {
+    const users = await db.user.findMany({
+      include: {
+        batch: { select: { id: true, name: true, school: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const mentors = users.filter((u) => u.role === "mentor" && u.isActive);
+    const mentorNameMap = new Map(mentors.map((m) => [m.id, m.name]));
+
+    res.json({
+      users: users.map((u) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        batchName: u.batch?.name || "Unassigned",
+        batchId: u.batchId,
+        selectedSchool: u.selectedSchool || null,
+        allowedSchools: Array.isArray(u.allowedSchools) ? u.allowedSchools : [],
+        requestedSchool: u.requestedSchool || null,
+        mentorId: u.mentorId,
+        mentorName: u.mentorId ? mentorNameMap.get(u.mentorId) || "Assigned" : null,
+        isActive: u.isActive,
+        timezone: u.timezone,
+        createdAt: u.createdAt,
+      })),
+      mentors: mentors.map((m) => ({ id: m.id, name: m.name, email: m.email })),
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/admin/users
+router.post("/users", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const { name, email, password, role, batchId, mentorId, school, allowedSchools } = req.body;
+
+    if (!name || !email || !password) {
+      res.status(400).json({ error: "Name, email, and password are required" });
+      return;
+    }
+
+    const cleanEmail = String(email).toLowerCase().trim();
+    const existing = await db.user.findUnique({ where: { email: cleanEmail } });
+    if (existing) {
+      res.status(409).json({ error: "User already exists with this email" });
+      return;
+    }
+
+    const userRole = role || "student";
+    const isSchoolScopedRole = userRole === "student" || userRole === "mentor";
+    const parsedAllowed = normalizeSchoolList(allowedSchools);
+    const chosenSchool =
+      normalizeSchool(school) || (parsedAllowed.length > 0 ? parsedAllowed[0] : "SOP");
+    const finalAllowed = isSchoolScopedRole
+      ? parsedAllowed.length > 0
+        ? parsedAllowed
+        : [chosenSchool]
+      : [];
+
+    let assignedBatchId = userRole === "student" ? batchId || null : null;
+    if (!assignedBatchId && userRole === "student") {
+      const batches = await db.batch.findMany({ orderBy: [{ levelOrder: "asc" }, { startDate: "asc" }] });
+      const matched = batches.find((b) => inferBatchSchool(b) === chosenSchool) || batches[0];
+      if (matched) assignedBatchId = matched.id;
+    }
+
+    const passwordHash = await hashPassword(password);
+    const newUser = await db.user.create({
+      data: {
+        name: String(name).trim(),
+        email: cleanEmail,
+        passwordHash,
+        role: userRole,
+        batchId: assignedBatchId,
+        selectedSchool: isSchoolScopedRole ? chosenSchool : null,
+        allowedSchools: finalAllowed,
+        mentorId: userRole === "student" ? mentorId || null : null,
+        timezone: "Asia/Kolkata",
+      },
+    });
+
+    if (assignedBatchId && userRole === "student") {
+      await db.courseEnrollment.create({
+        data: { userId: newUser.id, batchId: assignedBatchId, status: "active" },
+      });
+    }
+
+    res.json({
+      user: {
+        id: newUser.id,
+        name: newUser.name,
+        email: newUser.email,
+        role: newUser.role,
+        selectedSchool: newUser.selectedSchool,
+        allowedSchools: newUser.allowedSchools,
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// PATCH /api/admin/users
+router.patch("/users", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const { userId, isActive, newPassword, role, batchId, mentorId, allowedSchools, selectedSchool } =
+      req.body;
+
+    if (!userId) {
+      res.status(400).json({ error: "userId is required" });
+      return;
+    }
+
+    const existingUser = await db.user.findUnique({
+      where: { id: userId },
+      include: { batch: true },
+    });
+    if (!existingUser) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+
+    const data: any = {};
+    if (isActive !== undefined) data.isActive = Boolean(isActive);
+    if (role) data.role = role;
+    if (batchId !== undefined) data.batchId = batchId || null;
+    if (mentorId !== undefined) data.mentorId = mentorId || null;
+    if (newPassword && String(newPassword).trim().length >= 6) {
+      data.passwordHash = await hashPassword(String(newPassword).trim());
+    }
+
+    if (Array.isArray(allowedSchools)) {
+      const nextAllowed = normalizeSchoolList(allowedSchools);
+      data.allowedSchools = nextAllowed;
+
+      if (nextAllowed.length > 0) {
+        const explicitSel = normalizeSchool(selectedSchool);
+        const currentSel = normalizeSchool(existingUser.selectedSchool);
+        const nextSchool =
+          explicitSel && nextAllowed.includes(explicitSel)
+            ? explicitSel
+            : currentSel && nextAllowed.includes(currentSel)
+            ? currentSel
+            : nextAllowed[0];
+
+        data.selectedSchool = nextSchool;
+        if (
+          existingUser.requestedSchool &&
+          nextAllowed.includes(normalizeSchool(existingUser.requestedSchool)!)
+        ) {
+          data.requestedSchool = null;
+        } else if (!existingUser.requestedSchool || nextAllowed.includes(nextSchool)) {
+          data.requestedSchool = null;
+        }
+
+        const effectiveRole = role || existingUser.role;
+        if (effectiveRole === "student") {
+          const currentBatchSchool = existingUser.batch
+            ? inferBatchSchool(existingUser.batch)
+            : null;
+          if (batchId === undefined && currentBatchSchool !== nextSchool) {
+            const allBatches = await db.batch.findMany({
+              orderBy: [{ levelOrder: "asc" }, { startDate: "asc" }],
+            });
+            const matchingBatch = allBatches.find((b) => inferBatchSchool(b) === nextSchool);
+            if (matchingBatch) {
+              data.batchId = matchingBatch.id;
+              await db.courseEnrollment.upsert({
+                where: { userId_batchId: { userId, batchId: matchingBatch.id } },
+                update: {},
+                create: { userId, batchId: matchingBatch.id, status: "active" },
+              });
+            }
+          }
+        }
+
+        const labels = nextAllowed.map((c) => `${c} (${SCHOOL_META[c].name})`).join(", ");
+        await db.notification.create({
+          data: {
+            userId,
+            title:
+              effectiveRole === "mentor"
+                ? "Mentor School Access Updated"
+                : "Course Access Updated by Admin",
+            type: "info",
+            content:
+              effectiveRole === "mentor"
+                ? `Admin granted you Mentor access for school(s): ${labels}. You will now see cohorts and students from these schools.`
+                : `Admin granted you course access for: ${labels}. Open Courses to view your classes.`,
+            link: effectiveRole === "mentor" ? "/admin" : "/app/courses",
+            channel: "in-app",
+          },
+        });
+      } else {
+        data.requestedSchool = null;
+      }
+    } else if (selectedSchool !== undefined) {
+      const nextSel = normalizeSchool(selectedSchool);
+      if (nextSel) data.selectedSchool = nextSel;
+    }
+
+    const updated = await db.user.update({
+      where: { id: userId },
+      data,
+    });
+
+    res.json({
+      success: true,
+      user: {
+        id: updated.id,
+        name: updated.name,
+        email: updated.email,
+        role: updated.role,
+        batchId: updated.batchId,
+        selectedSchool: updated.selectedSchool,
+        allowedSchools: updated.allowedSchools,
+        requestedSchool: updated.requestedSchool,
+        mentorId: updated.mentorId,
+        isActive: updated.isActive,
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/admin/export
+router.get("/export", requireStaff, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const allStudents = await db.user.findMany({
+      where: { role: "student" },
+      include: {
+        batch: true,
+        weeklyReports: {
+          orderBy: { generatedAt: "desc" },
+          take: 1,
+        },
+        dailyGoals: {
+          include: { reflection: true },
+        },
+      },
+      orderBy: { name: "asc" },
+    });
+
+    const students =
+      user.role === "mentor"
+        ? allStudents.filter((s) => canStaffAccessStudent(user, s))
+        : allStudents;
+
+    const headers = [
+      "Student ID",
+      "Name",
+      "Email",
+      "Batch",
+      "Latest Weekly %",
+      "Total Daily Goals",
+      "Reflections Logged",
+      "Status",
+      "Created At",
+    ];
+
+    const rows = students.map((s) => {
+      const latestReport = s.weeklyReports[0];
+      const percent = latestReport ? latestReport.overallPercent : "N/A";
+      const totalDaily = s.dailyGoals.length;
+      const reflected = s.dailyGoals.filter((d) => d.reflection !== null).length;
+
+      return [
+        `"${s.id}"`,
+        `"${s.name.replace(/"/g, '""')}"`,
+        `"${s.email}"`,
+        `"${(s.batch?.name || "Unassigned").replace(/"/g, '""')}"`,
+        `"${percent}"`,
+        `"${totalDaily}"`,
+        `"${reflected}"`,
+        `"${s.isActive ? "Active" : "Inactive"}"`,
+        `"${s.createdAt.toISOString()}"`,
+      ].join(",");
+    });
+
+    const csvContent = [headers.join(","), ...rows].join("\n");
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="student_cohort_export_${new Date().toISOString().substring(0, 10)}.csv"`
+    );
+    res.send(csvContent);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+export default router;

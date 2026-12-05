@@ -1,0 +1,137 @@
+import "dotenv/config";
+import express, { NextFunction, Request, Response } from "express";
+import cors from "cors";
+import cookieParser from "cookie-parser";
+import db from "./lib/db";
+
+import authRoutes from "./routes/auth";
+import weeksRoutes from "./routes/weeks";
+import weeklyGoalsRoutes from "./routes/weeklyGoals";
+import dailyGoalsRoutes from "./routes/dailyGoals";
+import reportsRoutes from "./routes/reports";
+import goalScoresRoutes from "./routes/goalScores";
+import learningsRoutes from "./routes/learnings";
+import leaderboardRoutes from "./routes/leaderboard";
+import notificationsRoutes from "./routes/notifications";
+import mentorRoutes from "./routes/mentor";
+import cronRoutes from "./routes/cron";
+import adminRoutes from "./routes/admin";
+import coursesRoutes from "./routes/courses";
+import monthlyGoalsRoutes from "./routes/monthlyGoals";
+import { startNotificationScheduler } from "./lib/notifications";
+
+const app = express();
+const PORT = Number(process.env.PORT || 5000);
+
+// Required when deployed behind Render / Railway / Nginx reverse proxies for HTTPS & cookies
+app.set("trust proxy", 1);
+
+const allowedOrigins = (
+  process.env.FRONTEND_URL ||
+  "http://localhost:5173,http://localhost:3000"
+)
+  .split(",")
+  .map((o) => o.trim().replace(/\/$/, ""))
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const normalized = origin.replace(/\/$/, "");
+      if (allowedOrigins.includes("*") || allowedOrigins.includes(normalized)) {
+        return callback(null, true);
+      }
+      if (normalized.startsWith("http://localhost:") || normalized.startsWith("http://127.0.0.1:")) {
+        return callback(null, true);
+      }
+      return callback(null, true);
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+  })
+);
+
+app.use(express.json({ limit: "2mb" }));
+app.use(cookieParser());
+
+app.get("/health", async (_req: Request, res: Response) => {
+  try {
+    await db.$runCommandRaw({ ping: 1 });
+    res.json({
+      ok: true,
+      service: "reflectai-backend",
+      database: "mongodb-prisma-connected",
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    res.status(503).json({
+      ok: false,
+      service: "reflectai-backend",
+      database: "disconnected",
+      error: err?.message || "MongoDB ping failed",
+    });
+  }
+});
+
+app.get("/", (_req: Request, res: Response) => {
+  res.json({
+    name: "ReflectAI Backend API (Express + Prisma + MongoDB)",
+    status: "running",
+    health: "/health",
+  });
+});
+
+// API Routes
+app.use("/api/auth", authRoutes);
+app.use("/api/weeks", weeksRoutes);
+app.use("/api/weekly-goals", weeklyGoalsRoutes);
+app.use("/api/daily-goals", dailyGoalsRoutes);
+app.use("/api/reports", reportsRoutes);
+app.use("/api/goal-scores", goalScoresRoutes);
+app.use("/api/learnings", learningsRoutes);
+app.use("/api/leaderboard", leaderboardRoutes);
+app.use("/api/notifications", notificationsRoutes);
+app.use("/api/mentor", mentorRoutes);
+app.use("/api/cron", cronRoutes);
+app.use("/api/admin", adminRoutes);
+app.use("/api/courses", coursesRoutes);
+app.use("/api/monthly-goals", monthlyGoalsRoutes);
+
+// 404 handler for unknown routes
+app.use((req: Request, res: Response) => {
+  res.status(404).json({ error: `Route not found: ${req.method} ${req.originalUrl}` });
+});
+
+// Global error handler (handles JSON syntax errors and unexpected exceptions cleanly)
+app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+  if (err?.type === "entity.parse.failed" || err instanceof SyntaxError) {
+    res.status(400).json({ error: "Invalid JSON payload" });
+    return;
+  }
+  console.error("Unhandled Express error:", err);
+  res.status(err?.status || 500).json({ error: err?.message || "Internal server error" });
+});
+
+const server = app.listen(PORT, "0.0.0.0", async () => {
+  console.log(`ReflectAI Backend API (Express) listening on http://localhost:${PORT}`);
+  try {
+    await db.$connect();
+    await db.$runCommandRaw({ ping: 1 });
+    console.log("MongoDB Atlas connected via Prisma.");
+    startNotificationScheduler();
+  } catch (err: any) {
+    console.error("MongoDB connection error on startup:", err?.message || err);
+  }
+});
+
+async function shutdown() {
+  server.close(async () => {
+    await db.$disconnect();
+    process.exit(0);
+  });
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

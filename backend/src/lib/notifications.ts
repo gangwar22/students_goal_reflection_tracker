@@ -1,0 +1,366 @@
+import nodemailer from "nodemailer";
+import db from "./db";
+import { getTodayString, getWeekBoundaries } from "./date-utils";
+
+// Throttle auto compliance check to at most once every 10 minutes
+let lastComplianceCheckAt = 0;
+
+function getFrontendUrl() {
+  return (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+}
+
+export function isEmailConfigured(): boolean {
+  const hasSmtp = Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
+  const hasResend = Boolean(process.env.RESEND_API_KEY?.trim());
+  return hasSmtp || hasResend;
+}
+
+function buildReminderEmailHtml(params: {
+  studentName: string;
+  title: string;
+  message: string;
+  ctaLabel: string;
+  ctaUrl: string;
+  accentColor?: string;
+}) {
+  const { studentName, title, message, ctaLabel, ctaUrl, accentColor = "#2563eb" } = params;
+  return `
+  <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 560px; margin: 0 auto; background: #f8fafc; padding: 24px; border-radius: 16px;">
+    <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 28px;">
+      <div style="font-size: 12px; font-weight: 700; color: ${accentColor}; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px;">
+        ReflectAI Habit Reminder
+      </div>
+      <h2 style="margin: 0 0 12px 0; color: #0f172a; font-size: 20px;">${title}</h2>
+      <p style="color: #334155; font-size: 14px; line-height: 1.6; margin: 0 0 16px 0;">
+        Hi <strong>${studentName}</strong>,
+      </p>
+      <p style="color: #334155; font-size: 14px; line-height: 1.6; margin: 0 0 24px 0;">
+        ${message}
+      </p>
+      <a href="${ctaUrl}" style="display: inline-block; background: ${accentColor}; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px; padding: 12px 22px; border-radius: 10px;">
+        ${ctaLabel} &rarr;
+      </a>
+      <p style="color: #94a3b8; font-size: 11px; margin: 24px 0 0 0; border-top: 1px solid #f1f5f9; padding-top: 14px;">
+        You can manage email &amp; reminder preferences anytime from your ReflectAI Student Profile.
+      </p>
+    </div>
+  </div>`;
+}
+
+/**
+ * Sends email notification via Nodemailer SMTP (Gmail / custom SMTP) OR Resend API.
+ * Gracefully no-ops and returns false if neither is configured.
+ */
+export async function sendEmailNotification(to: string, subject: string, html: string): Promise<boolean> {
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const smtpPass = process.env.SMTP_PASS?.trim();
+  const smtpHost =
+    process.env.SMTP_HOST?.trim() ||
+    (smtpUser?.endsWith("@gmail.com") ? "smtp.gmail.com" : "");
+  const smtpPort = Number(process.env.SMTP_PORT || 587);
+
+  if (smtpHost && smtpUser && smtpPass) {
+    try {
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpPort === 465,
+        auth: {
+          user: smtpUser,
+          pass: smtpPass,
+        },
+      });
+
+      await transporter.sendMail({
+        from: process.env.EMAIL_FROM?.trim() || `ReflectAI <${smtpUser}>`,
+        to,
+        subject,
+        html,
+      });
+      return true;
+    } catch (err) {
+      console.error("SMTP email send error:", err);
+    }
+  }
+
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  if (!apiKey) return false;
+
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        from: process.env.EMAIL_FROM || "ReflectAI <onboarding@resend.dev>",
+        to: [to],
+        subject,
+        html,
+      }),
+    });
+    return res.ok;
+  } catch (err) {
+    console.error("Resend email error:", err);
+    return false;
+  }
+}
+
+/**
+ * Checks compliance for all active students and dispatches in-app + email notifications:
+ * 1. Weekly goals missed -> Alert Admin/Mentor + Email & In-App Weekly Goal Reminder to student
+ * 2. Daily goals or reflection missed -> Warning Admin/Mentor + Email & In-App Daily Reflection Reminder to student
+ */
+export async function checkAndDispatchComplianceNotifications(options?: { force?: boolean }) {
+  const nowMs = Date.now();
+  if (!options?.force && nowMs - lastComplianceCheckAt < 10 * 60 * 1000) {
+    return { skipped: true, alertsCreated: 0, emailsSent: 0, emailConfigured: isEmailConfigured() };
+  }
+  lastComplianceCheckAt = nowMs;
+
+  const settings = await db.systemSetting.findFirst();
+  const minWeeklyGoals = settings?.minWeeklyGoals || 3;
+  const lockTime = settings?.lockTime || "Monday 23:59";
+  const reminderTime = settings?.reminderTime || "20:00";
+
+  const todayStr = getTodayString("Asia/Kolkata");
+  const { weekStart } = getWeekBoundaries(undefined, "Asia/Kolkata", lockTime);
+  const frontendUrl = getFrontendUrl();
+
+  const students = await db.user.findMany({
+    where: { role: "student", isActive: true },
+    include: {
+      weeks: {
+        where: { weekStart },
+        include: { goals: true },
+      },
+      dailyGoals: {
+        where: { goalDate: todayStr },
+        include: { reflection: true },
+      },
+    },
+  });
+
+  const staffMembers = await db.user.findMany({
+    where: {
+      role: { in: ["admin", "mentor"] },
+      isActive: true,
+    },
+    select: { id: true, email: true, role: true },
+  });
+
+  let alertsCreated = 0;
+  let emailsSent = 0;
+
+  for (const student of students) {
+    const currentWeek = student.weeks[0];
+    const weeklyGoalCount = currentWeek?.goals?.length || 0;
+    const todayDailyGoals = student.dailyGoals || [];
+    const hasDailyGoal = todayDailyGoals.length > 0;
+    const hasReflection = todayDailyGoals.some((g) => g.reflection !== null);
+
+    const relevantStaff = staffMembers.filter(
+      (s) => s.role === "admin" || !student.mentorId || student.mentorId === s.id
+    );
+
+    // Rule 1: Weekly goals below minimum (Monday / Weekly Planning Reminder)
+    if (weeklyGoalCount < minWeeklyGoals) {
+      for (const staff of relevantStaff) {
+        const existingAlert = await db.notification.findFirst({
+          where: {
+            userId: staff.id,
+            title: "Monday Weekly Goals Missed",
+            content: { contains: student.email },
+            sentAt: { gte: new Date(`${weekStart}T00:00:00.000Z`) },
+          },
+        });
+
+        if (!existingAlert) {
+          await db.notification.create({
+            data: {
+              userId: staff.id,
+              title: "Monday Weekly Goals Missed",
+              content: `Student ${student.name} (${student.email}) has set ${weeklyGoalCount}/${minWeeklyGoals} required weekly goals for week starting ${weekStart}.`,
+              type: "alert",
+              link: `/admin/students/${student.id}`,
+              channel: "in-app",
+            },
+          });
+          alertsCreated++;
+        }
+      }
+
+      if (student.remindersEnabled !== false) {
+        const existingStudentReminder = await db.notification.findFirst({
+          where: {
+            userId: student.id,
+            title: "Monday Weekly Goals Reminder",
+            sentAt: { gte: new Date(`${weekStart}T00:00:00.000Z`) },
+          },
+        });
+
+        if (!existingStudentReminder) {
+          const msg = `You have set ${weeklyGoalCount}/${minWeeklyGoals} weekly goals for the week starting ${weekStart}. Please add at least ${minWeeklyGoals} goals with priority weights (1x-3x) before Monday 11:59 PM IST!`;
+
+          const emailed = await sendEmailNotification(
+            student.email,
+            "ReflectAI Reminder: Set Your Weekly Goals!",
+            buildReminderEmailHtml({
+              studentName: student.name,
+              title: "Set Your Weekly Goals for This Week",
+              message: msg,
+              ctaLabel: "Set Weekly Goals Now",
+              ctaUrl: `${frontendUrl}/app/weekly-goals`,
+              accentColor: "#2563eb",
+            })
+          );
+          if (emailed) emailsSent++;
+
+          await db.notification.create({
+            data: {
+              userId: student.id,
+              title: "Monday Weekly Goals Reminder",
+              content: msg,
+              type: "reminder",
+              link: "/app/weekly-goals",
+              channel: emailed ? "email" : "in-app",
+            },
+          });
+          alertsCreated++;
+        }
+      }
+    }
+
+    // Rule 2: Daily goals or daily reflection pending
+    if (!hasDailyGoal || !hasReflection) {
+      const issueDescription = !hasDailyGoal
+        ? "did not plan any daily goals"
+        : "planned daily goals but has not submitted evening reflection";
+
+      const todayStart = new Date(`${todayStr}T00:00:00.000Z`);
+
+      for (const staff of relevantStaff) {
+        const existingDailyAlert = await db.notification.findFirst({
+          where: {
+            userId: staff.id,
+            title: "Daily Reflection Inactivity Alert",
+            content: { contains: student.email },
+            sentAt: { gte: todayStart },
+          },
+        });
+
+        if (!existingDailyAlert) {
+          await db.notification.create({
+            data: {
+              userId: staff.id,
+              title: "Daily Reflection Inactivity Alert",
+              content: `Student ${student.name} (${student.email}) ${issueDescription} for today (${todayStr}).`,
+              type: "warning",
+              link: `/admin/students/${student.id}`,
+              channel: "in-app",
+            },
+          });
+          alertsCreated++;
+        }
+      }
+
+      if (student.remindersEnabled !== false) {
+        const existingReminder = await db.notification.findFirst({
+          where: {
+            userId: student.id,
+            title: "Daily Reflection Reminder",
+            sentAt: { gte: todayStart },
+          },
+        });
+
+        if (!existingReminder) {
+          const msg = !hasDailyGoal
+            ? `You haven't logged any daily goals or reflection today (${todayStr}). Add your tasks and log what you accomplished before ${reminderTime} IST!`
+            : `Your daily goals for today (${todayStr}) are still waiting for an evening reflection. Log What You Did, Blockers, and Learnings before ${reminderTime} IST!`;
+
+          const emailed = await sendEmailNotification(
+            student.email,
+            `ReflectAI Reminder: ${!hasDailyGoal ? "Log Today's Goals & Reflection" : "Submit Your Daily Reflection"}`,
+            buildReminderEmailHtml({
+              studentName: student.name,
+              title: !hasDailyGoal
+                ? "Daily Goals & Reflection Pending"
+                : "Evening Reflection Pending",
+              message: msg,
+              ctaLabel: "Log Today & Reflect",
+              ctaUrl: `${frontendUrl}/app/today`,
+              accentColor: "#059669",
+            })
+          );
+          if (emailed) emailsSent++;
+
+          await db.notification.create({
+            data: {
+              userId: student.id,
+              title: "Daily Reflection Reminder",
+              content: msg,
+              type: "reminder",
+              link: "/app/today",
+              channel: emailed ? "email" : "in-app",
+            },
+          });
+          alertsCreated++;
+        }
+      }
+    }
+  }
+
+  return {
+    success: true,
+    studentsChecked: students.length,
+    staffNotified: staffMembers.length,
+    alertsCreated,
+    emailsSent,
+    emailConfigured: isEmailConfigured(),
+    date: todayStr,
+  };
+}
+
+let schedulerStarted = false;
+
+/**
+ * Runs an automatic background reminder check every 15 minutes in IST
+ * so students receive Daily & Weekly reminders via Email + In-App automatically.
+ */
+export function startNotificationScheduler() {
+  if (schedulerStarted) return;
+  schedulerStarted = true;
+
+  const runTick = async () => {
+    try {
+      const settings = await db.systemSetting.findFirst();
+      const reminderTime = settings?.reminderTime || "20:00";
+      const [remH, remM] = reminderTime.split(":").map((n) => Number(n || 0));
+
+      const istNowParts = new Intl.DateTimeFormat("en-US", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        weekday: "short",
+        hour12: false,
+      }).formatToParts(new Date());
+
+      const h = Number(istNowParts.find((p) => p.type === "hour")?.value || 0);
+      const m = Number(istNowParts.find((p) => p.type === "minute")?.value || 0);
+      const weekday = istNowParts.find((p) => p.type === "weekday")?.value || "";
+
+      const nowMinutes = h * 60 + m;
+      const reminderMinutes = remH * 60 + remM;
+
+      // Trigger automatic dispatch on Mondays (after 10:00 AM IST) or daily at/after configured reminderTime
+      if (nowMinutes >= reminderMinutes || (weekday === "Mon" && h >= 10)) {
+        await checkAndDispatchComplianceNotifications({ force: false });
+      }
+    } catch (err) {
+      console.error("Background notification scheduler tick error:", err);
+    }
+  };
+
+  setInterval(runTick, 15 * 60 * 1000);
+}
