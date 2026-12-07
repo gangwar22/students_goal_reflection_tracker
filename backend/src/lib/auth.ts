@@ -3,8 +3,20 @@ import jwt from "jsonwebtoken";
 import type { Request, Response, NextFunction } from "express";
 import db from "./db";
 
+const configuredJwtSecret = process.env.JWT_SECRET?.trim();
+if (process.env.NODE_ENV === "production" && !configuredJwtSecret) {
+  throw new Error("JWT_SECRET must be configured in production.");
+}
+if (
+  process.env.NODE_ENV === "production" &&
+  configuredJwtSecret &&
+  configuredJwtSecret.length < 32
+) {
+  throw new Error("JWT_SECRET must be at least 32 characters in production.");
+}
+
 const JWT_SECRET =
-  process.env.JWT_SECRET || "ai-weekly-goal-tracker-secret-key-super-secure-2026";
+  configuredJwtSecret || "ai-weekly-goal-tracker-secret-key-super-secure-2026";
 
 export interface TokenPayload {
   userId: string;

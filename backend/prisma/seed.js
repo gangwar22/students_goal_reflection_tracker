@@ -1,5 +1,11 @@
+const path = require("path");
+require("dotenv").config({ path: path.resolve(__dirname, "../.env") });
 const { PrismaClient } = require("@reflectai/prisma");
 const bcrypt = require("bcryptjs");
+
+if (process.env.NODE_ENV === "production") {
+  throw new Error("The demo seed is disabled in production.");
+}
 
 const prisma = new PrismaClient();
 

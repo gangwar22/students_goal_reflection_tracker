@@ -39,13 +39,6 @@ export default function LoginPage() {
     e.preventDefault();
     setError(null);
 
-    const lowerEmail = email.trim().toLowerCase();
-    const isStaffPreset = lowerEmail === "admin@tracker.com" || lowerEmail === "mentor@tracker.com";
-    if (!selectedSchool && !isStaffPreset) {
-      setError("Please select your school (SOP, SOF, or SOB) above before signing in.");
-      return;
-    }
-
     setLoading(true);
 
     try {
@@ -78,7 +71,7 @@ export default function LoginPage() {
     }
   };
 
-  const handleGoogleLogin = async (overrideEmail?: string) => {
+  const handleGoogleLogin = async (_email?: string) => {
     setError(null);
     if (!selectedSchool) {
       setError("Please select your school (SOP, SOF, or SOB) before signing in with Google.");
@@ -88,41 +81,16 @@ export default function LoginPage() {
     setGoogleLoading(true);
 
     try {
-      if (!overrideEmail) {
-        const checkRes = await apiFetch(
-          `/api/auth/google?mode=login&school=${encodeURIComponent(selectedSchool)}&format=json`
+      const checkRes = await apiFetch(
+        `/api/auth/google?mode=login&school=${encodeURIComponent(selectedSchool)}&format=json`
+      );
+      const checkData = await checkRes.json();
+      if (!checkRes.ok || !checkData.configured || !checkData.url) {
+        throw new Error(
+          checkData.message || "Google sign-in is unavailable. Please use email and password."
         );
-        const checkData = await checkRes.json();
-        if (checkData.configured && checkData.url) {
-          window.location.href = checkData.url;
-          return;
-        }
-        if (checkData.configured === false) {
-          setShowGoogleModal(true);
-          setGoogleLoading(false);
-          return;
-        }
       }
-
-      const targetEmail = overrideEmail || googleInputEmail;
-      const res = await apiFetch("/api/auth/google", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          directEmail: targetEmail,
-          mode: "login",
-          school: selectedSchool,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Google login failed.");
-      }
-
-      if (data.token) setAuthToken(data.token);
-      setShowGoogleModal(false);
-      navigate(data.redirect || "/app");
+      window.location.href = checkData.url;
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -292,46 +260,6 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {/* Preset Demo Credentials */}
-          <div className="mt-6 pt-5 border-t border-slate-100 text-xs text-slate-500">
-            <span className="font-semibold text-slate-700 block mb-2">Preset Demo Credentials:</span>
-            <div className="grid grid-cols-3 gap-2 text-[11px]">
-              <button
-                type="button"
-                onClick={() => {
-                  setEmail("admin@tracker.com");
-                  setPassword("admin123");
-                }}
-                className="text-left bg-slate-50 hover:bg-blue-50 hover:border-blue-200 p-2 rounded-lg border border-slate-200 transition"
-              >
-                <div className="font-bold text-slate-800">Admin</div>
-                <div className="text-slate-400 truncate">admin@tracker.com</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEmail("mentor@tracker.com");
-                  setPassword("mentor123");
-                }}
-                className="text-left bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 p-2 rounded-lg border border-slate-200 transition"
-              >
-                <div className="font-bold text-slate-800">Mentor</div>
-                <div className="text-slate-400 truncate">mentor@tracker.com</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedSchool("SOP");
-                  setEmail("alex@student.com");
-                  setPassword("student123");
-                }}
-                className="text-left bg-slate-50 hover:bg-emerald-50 hover:border-emerald-200 p-2 rounded-lg border border-slate-200 transition"
-              >
-                <div className="font-bold text-slate-800">Alex (Student)</div>
-                <div className="text-slate-400 truncate">alex@student.com</div>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
 

@@ -3,6 +3,10 @@ require("dotenv").config({ path: path.resolve(__dirname, "../.env") });
 const { PrismaClient } = require("../node_modules/@reflectai/prisma");
 const bcrypt = require("bcryptjs");
 
+if (process.env.NODE_ENV === "production") {
+  throw new Error("The demo seed is disabled in production.");
+}
+
 const prisma = new PrismaClient();
 
 function addDays(dateStr, days) {

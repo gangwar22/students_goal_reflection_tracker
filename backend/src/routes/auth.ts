@@ -122,8 +122,27 @@ async function syncStudentSchoolSelection(
   };
 }
 
-function getFrontendUrl() {
-  return (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+function getFrontendUrl(req?: Request, stateFrontendUrl?: string) {
+  const configured = process.env.FRONTEND_URL?.replace(/\/$/, "");
+  const isConfiguredLocal =
+    configured && /^http:\/\/(?:localhost|127\.0\.0\.1)(?=:\d+|\/|$)/i.test(configured);
+  const source = stateFrontendUrl || req?.get("origin") || req?.get("referer");
+  if (source && (!configured || isConfiguredLocal)) {
+    try {
+      const url = new URL(source);
+      if (
+        url.protocol === "http:" &&
+        (url.hostname === "localhost" || url.hostname === "127.0.0.1")
+      ) {
+        return url.origin;
+      }
+    } catch {
+      // Ignore malformed request metadata and use the local development fallback.
+    }
+  }
+
+  if (configured) return configured;
+  return "http://localhost:5173";
 }
 
 function getBackendUrl(req: Request) {
@@ -142,10 +161,12 @@ function getBackendUrl(req: Request) {
 }
 
 function getGoogleRedirectUri(req: Request) {
-  if (process.env.GOOGLE_REDIRECT_URI && process.env.GOOGLE_REDIRECT_URI.trim()) {
-    return process.env.GOOGLE_REDIRECT_URI.trim();
-  }
-  return `${getBackendUrl(req)}/api/auth/google/callback`;
+  const configured = process.env.GOOGLE_REDIRECT_URI?.trim();
+  const redirectUri = configured || `${getBackendUrl(req)}/api/auth/google/callback`;
+  return redirectUri.replace(
+    /^http:\/\/localhost(?=:\d+(?:[/?#]|$)|[/?#]|$)/i,
+    "http://127.0.0.1"
+  );
 }
 
 // POST /api/auth/login
@@ -542,7 +563,11 @@ router.get("/google", (req: Request, res: Response) => {
     return;
   }
 
-  const statePayload = JSON.stringify({ mode, school: school || "SOP" });
+  const statePayload = JSON.stringify({
+    mode,
+    school: school || "SOP",
+    frontendUrl: getFrontendUrl(req),
+  });
 
   const googleAuthUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   googleAuthUrl.searchParams.set("client_id", clientId);
@@ -636,7 +661,7 @@ async function findOrCreateGoogleUser(params: {
 // POST /api/auth/google
 router.post("/google", async (req: Request, res: Response) => {
   try {
-    const { credential, directEmail, directName, school } = req.body;
+    const { credential, school } = req.body;
     const requestedSchool = normalizeSchool(school);
 
     let email = "";
@@ -644,33 +669,32 @@ router.post("/google", async (req: Request, res: Response) => {
     let googleId: string | undefined;
     let avatar: string | undefined;
 
-    if (credential) {
-      const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${credential}`);
-      if (!verifyRes.ok) {
-        res.status(401).json({ error: "Google verification failed. Invalid Google ID token." });
-        return;
-      }
-      const googleData: any = await verifyRes.json();
-      if (googleData.email_verified === false || googleData.email_verified === "false") {
-        res.status(401).json({ error: "Google email is not verified." });
-        return;
-      }
-      const expectedClientId = process.env.GOOGLE_CLIENT_ID?.trim();
-      if (expectedClientId && googleData.aud && googleData.aud !== expectedClientId) {
-        res.status(401).json({ error: "Google token audience mismatch." });
-        return;
-      }
-      email = (googleData.email || "").toLowerCase().trim();
-      name = googleData.name || googleData.given_name || email.split("@")[0];
-      googleId = googleData.sub;
-      avatar = googleData.picture;
-    } else if (directEmail) {
-      email = String(directEmail).toLowerCase().trim();
-      name = directName?.trim() || email.split("@")[0];
-    } else {
-      res.status(400).json({ error: "Google credentials or email are required." });
+    if (!credential) {
+      res.status(400).json({ error: "A verified Google credential is required." });
       return;
     }
+
+    const verifyRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(String(credential))}`
+    );
+    if (!verifyRes.ok) {
+      res.status(401).json({ error: "Google verification failed. Invalid Google ID token." });
+      return;
+    }
+    const googleData: any = await verifyRes.json();
+    if (googleData.email_verified === false || googleData.email_verified === "false") {
+      res.status(401).json({ error: "Google email is not verified." });
+      return;
+    }
+    const expectedClientId = process.env.GOOGLE_CLIENT_ID?.trim();
+    if (!expectedClientId || googleData.aud !== expectedClientId) {
+      res.status(401).json({ error: "Google token audience mismatch." });
+      return;
+    }
+    email = (googleData.email || "").toLowerCase().trim();
+    name = googleData.name || googleData.given_name || email.split("@")[0];
+    googleId = googleData.sub;
+    avatar = googleData.picture;
 
     const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
     if (!email || !emailRegex.test(email)) {
@@ -732,18 +756,20 @@ router.get("/google/callback", async (req: Request, res: Response) => {
   const code = req.query.code as string | undefined;
   const oauthError = req.query.error as string | undefined;
   const rawState = (req.query.state as string) || "";
-  const frontendUrl = getFrontendUrl();
   const redirectUri = getGoogleRedirectUri(req);
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
 
   let stateSchool: SchoolCode | null = null;
+  let stateFrontendUrl: string | undefined;
   try {
     if (rawState.startsWith("{")) {
       const parsed = JSON.parse(rawState);
       stateSchool = normalizeSchool(parsed.school);
+      stateFrontendUrl = parsed.frontendUrl;
     }
   } catch {}
+  const frontendUrl = getFrontendUrl(undefined, stateFrontendUrl);
 
   if (oauthError) {
     console.error("Google OAuth callback returned error:", oauthError);

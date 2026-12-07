@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import {
   Sparkles,
   CheckCircle2,
@@ -8,38 +7,8 @@ import {
   BrainCircuit,
   ArrowRight,
 } from "lucide-react";
-import { apiFetch, setAuthToken } from "@/lib/api";
 
 export default function LandingPage() {
-  const navigate = useNavigate();
-  const [loadingUser, setLoadingUser] = useState<string | null>(null);
-
-  const demoLogin = async (email: string, pass: string, role: string) => {
-    setLoadingUser(email);
-    try {
-      const res = await apiFetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email,
-          password: pass,
-          school: role === "student" ? "SOP" : undefined,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        if (data.token) setAuthToken(data.token);
-        navigate(role === "admin" || role === "mentor" ? "/admin" : "/app");
-      } else {
-        alert(data.error || "Demo login failed, please try signing in manually.");
-      }
-    } catch {
-      alert("Network error connecting to backend API.");
-    } finally {
-      setLoadingUser(null);
-    }
-  };
-
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col justify-between selection:bg-blue-100 selection:text-blue-900">
       {/* Top Header */}
@@ -134,35 +103,6 @@ export default function LandingPage() {
           </div>
         </div>
 
-        {/* Compact Demo Try-Out Strip */}
-        <div className="mt-10 px-5 py-4 bg-white border border-slate-200/80 rounded-2xl w-full flex flex-col sm:flex-row items-center justify-between gap-3">
-          <span className="text-xs font-medium text-slate-500">
-            Want to preview first? Quick demo login:
-          </span>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <button
-              onClick={() => demoLogin("alex@student.com", "student123", "student")}
-              disabled={loadingUser !== null}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition disabled:opacity-50"
-            >
-              Student Demo
-            </button>
-            <button
-              onClick={() => demoLogin("mentor@tracker.com", "mentor123", "mentor")}
-              disabled={loadingUser !== null}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition disabled:opacity-50"
-            >
-              Mentor Demo
-            </button>
-            <button
-              onClick={() => demoLogin("admin@tracker.com", "admin123", "admin")}
-              disabled={loadingUser !== null}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition disabled:opacity-50"
-            >
-              Admin Demo
-            </button>
-          </div>
-        </div>
       </main>
 
       <footer className="border-t border-slate-200 bg-white py-5 text-center text-xs text-slate-500">

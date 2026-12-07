@@ -48,7 +48,7 @@ export default function RegisterPage() {
     }
   };
 
-  const handleGoogleSignUp = async (overrideEmail?: string, overrideName?: string) => {
+  const handleGoogleSignUp = async (_email?: string, _name?: string) => {
     setError(null);
     if (!selectedSchool) {
       setError("Please select your school (SOP, SOF, or SOB) first.");
@@ -57,43 +57,16 @@ export default function RegisterPage() {
     setGoogleLoading(true);
 
     try {
-      if (!overrideEmail) {
-        const checkRes = await apiFetch(
-          `/api/auth/google?mode=signup&school=${encodeURIComponent(selectedSchool)}&format=json`
+      const checkRes = await apiFetch(
+        `/api/auth/google?mode=signup&school=${encodeURIComponent(selectedSchool)}&format=json`
+      );
+      const checkData = await checkRes.json();
+      if (!checkRes.ok || !checkData.configured || !checkData.url) {
+        throw new Error(
+          checkData.message || "Google sign-up is unavailable. Please register using email."
         );
-        const checkData = await checkRes.json();
-        if (checkData.configured && checkData.url) {
-          window.location.href = checkData.url;
-          return;
-        }
-        if (checkData.configured === false) {
-          setShowGoogleModal(true);
-          setGoogleLoading(false);
-          return;
-        }
       }
-
-      const targetEmail = overrideEmail || googleInputEmail;
-      const targetName = overrideName || googleInputName;
-      const res = await apiFetch("/api/auth/google", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          directEmail: targetEmail,
-          directName: targetName,
-          mode: "signup",
-          school: selectedSchool,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Google sign up failed.");
-      }
-
-      if (data.token) setAuthToken(data.token);
-      setShowGoogleModal(false);
-      navigate(data.redirect || "/app");
+      window.location.href = checkData.url;
     } catch (err: any) {
       setError(err.message);
     } finally {

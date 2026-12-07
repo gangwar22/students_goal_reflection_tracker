@@ -2,6 +2,9 @@
   "name": "reflectai-backend",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "prisma generate && tsc",
@@ -10,7 +13,8 @@
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:seed": "node prisma/seed.js",
-    "prisma:seed:demo": "node prisma/seed-demo-extra.js"
+    "prisma:seed:demo": "node prisma/seed-demo-extra.js",
+    "prisma:bootstrap-admin": "node prisma/bootstrap-admin.js"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
