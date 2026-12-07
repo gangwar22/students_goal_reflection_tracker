@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { BrainCircuit, Mail, ArrowLeft, CheckCircle2, KeyRound, Lock, AlertCircle } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, parseApiJson } from "@/lib/api";
 
 export default function ForgotPasswordPage() {
   const [searchParams] = useSearchParams();
@@ -35,7 +35,7 @@ export default function ForgotPasswordPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
       });
-      const data = await res.json();
+      const data = await parseApiJson(res);
       if (!res.ok) throw new Error(data.error || "Request failed");
 
       setMessage(data.message);
@@ -62,7 +62,7 @@ export default function ForgotPasswordPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, token: resetToken, newPassword }),
       });
-      const data = await res.json();
+      const data = await parseApiJson(res);
       if (!res.ok) throw new Error(data.error || "Reset failed");
 
       setMessage(data.message);

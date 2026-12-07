@@ -1,11 +1,13 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { lazy, Suspense } from "react";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { PageLoader } from "@/components/Skeleton";
 
 const LandingPage = lazy(() => import("@/pages/LandingPage"));
 const LoginPage = lazy(() => import("@/pages/LoginPage"));
 const RegisterPage = lazy(() => import("@/pages/RegisterPage"));
 const ForgotPasswordPage = lazy(() => import("@/pages/ForgotPasswordPage"));
 const AuthCallbackPage = lazy(() => import("@/pages/AuthCallbackPage"));
+
 const StudentLayout = lazy(() => import("@/components/StudentLayout"));
 const StudentHomePage = lazy(() => import("@/pages/student/StudentHomePage"));
 const WeeklyGoalsPage = lazy(() => import("@/pages/student/WeeklyGoalsPage"));
@@ -17,6 +19,7 @@ const HistoryComparePage = lazy(() => import("@/pages/student/HistoryComparePage
 const StudentLeaderboardPage = lazy(() => import("@/pages/student/StudentLeaderboardPage"));
 const ProfilePage = lazy(() => import("@/pages/student/ProfilePage"));
 const CoursesPage = lazy(() => import("@/pages/student/CoursesPage"));
+
 const AdminLayout = lazy(() => import("@/components/AdminLayout"));
 const AdminOverviewPage = lazy(() => import("@/pages/admin/AdminOverviewPage"));
 const AdminStudentsPage = lazy(() => import("@/pages/admin/AdminStudentsPage"));
@@ -33,13 +36,7 @@ const AdminMonthlyGoalsPage = lazy(() => import("@/pages/admin/AdminMonthlyGoals
 export default function App() {
   return (
     <BrowserRouter>
-      <Suspense
-        fallback={
-          <div className="flex min-h-screen items-center justify-center" role="status">
-            Loading ReflectAI...
-          </div>
-        }
-      >
+      <Suspense fallback={<PageLoader />}>
         <Routes>
           {/* Public Routes */}
           <Route path="/" element={<LandingPage />} />

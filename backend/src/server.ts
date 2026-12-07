@@ -33,6 +33,43 @@ if (isProduction && !process.env.DATABASE_URL?.trim()) {
 
 // Required when deployed behind Render / Railway / Nginx reverse proxies for HTTPS & cookies
 app.set("trust proxy", 1);
+app.disable("x-powered-by");
+
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  next();
+});
+
+const authRateWindowMs = 10 * 60 * 1000;
+const authRateMax = 60;
+const authRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function authRateLimiter(req: Request, res: Response, next: NextFunction) {
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  const entry = authRateBuckets.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    authRateBuckets.set(ip, { count: 1, resetAt: now + authRateWindowMs });
+    next();
+    return;
+  }
+  if (entry.count >= authRateMax) {
+    res.status(429).json({ error: "Too many requests. Please wait a few minutes and try again." });
+    return;
+  }
+  entry.count += 1;
+  next();
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, entry] of authRateBuckets.entries()) {
+    if (entry.resetAt <= now) authRateBuckets.delete(ip);
+  }
+}, 5 * 60 * 1000).unref();
 
 const allowedOrigins = (
   process.env.FRONTEND_URL ||
@@ -96,6 +133,10 @@ app.get("/", (_req: Request, res: Response) => {
 });
 
 // API Routes
+app.use("/api/auth/login", authRateLimiter);
+app.use("/api/auth/register", authRateLimiter);
+app.use("/api/auth/forgot", authRateLimiter);
+app.use("/api/auth/reset", authRateLimiter);
 app.use("/api/auth", authRoutes);
 app.use("/api/weeks", weeksRoutes);
 app.use("/api/weekly-goals", weeklyGoalsRoutes);

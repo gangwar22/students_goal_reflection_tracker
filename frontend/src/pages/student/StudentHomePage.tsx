@@ -23,6 +23,7 @@ import {
   CartesianGrid,
 } from "recharts";
 import { apiFetch } from "@/lib/api";
+import { DashboardSkeleton } from "@/components/Skeleton";
 
 interface WeeklyGoal {
   id: string;
@@ -62,6 +63,7 @@ export default function StudentHomePage() {
   const [schoolMonthlyGoals, setSchoolMonthlyGoals] = useState<any[]>([]);
   const [analysing, setAnalysing] = useState(false);
   const [analysisSuccess, setAnalysisSuccess] = useState<string | null>(null);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
 
   const fetchDashboardData = async () => {
     try {
@@ -111,6 +113,7 @@ export default function StudentHomePage() {
     if (!weekData?.week?.id) return;
     setAnalysing(true);
     setAnalysisSuccess(null);
+    setAnalysisError(null);
     try {
       const res = await apiFetch(`/api/reports/weekly/${weekData.week.id}/analyse`, {
         method: "POST",
@@ -123,7 +126,7 @@ export default function StudentHomePage() {
       setAnalysisSuccess(`AI review updated (${pctText})`);
       fetchDashboardData();
     } catch (err: any) {
-      alert(err.message || "Could not analyze week");
+      setAnalysisError(err.message || "Could not analyze week right now.");
     } finally {
       setAnalysing(false);
     }
@@ -189,6 +192,10 @@ export default function StudentHomePage() {
   const priorityLabel = (w: number) =>
     w === 3 ? "Critical" : w === 2 ? "High" : "Normal";
 
+  if (loading && !weekData) {
+    return <DashboardSkeleton />;
+  }
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full space-y-6">
       {/* Simple Top Header */}
@@ -222,6 +229,15 @@ export default function StudentHomePage() {
           <Link to="/app/reports" className="font-semibold text-emerald-700 hover:underline ml-4">
             Open Report &rarr;
           </Link>
+        </div>
+      )}
+
+      {analysisError && (
+        <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl flex items-center justify-between text-xs">
+          <span>{analysisError}</span>
+          <button onClick={() => setAnalysisError(null)} className="font-semibold text-rose-600 ml-3">
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -262,12 +278,14 @@ export default function StudentHomePage() {
 
       {/* 4 Clean Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
-          <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-medium">Weekly Score</span>
-            <TrendingUp className="w-4 h-4 text-blue-600" />
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-card hover:border-blue-200 transition">
+          <div className="flex items-center justify-between text-slate-500 mb-3">
+            <span className="text-xs font-semibold">Weekly Score</span>
+            <span className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+              <TrendingUp className="w-4 h-4" />
+            </span>
           </div>
-          <div className="text-2xl sm:text-3xl font-bold text-slate-900">
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">
             {currentPercent !== null ? `${Math.round(currentPercent)}%` : "—"}
           </div>
           <div className="mt-1.5 text-xs text-slate-500">
@@ -275,23 +293,27 @@ export default function StudentHomePage() {
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
-          <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-medium">Daily Streak</span>
-            <Flame className="w-4 h-4 text-amber-500" />
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-card hover:border-amber-200 transition">
+          <div className="flex items-center justify-between text-slate-500 mb-3">
+            <span className="text-xs font-semibold">Daily Streak</span>
+            <span className="w-8 h-8 rounded-xl bg-amber-50 text-amber-500 flex items-center justify-center">
+              <Flame className="w-4 h-4" />
+            </span>
           </div>
-          <div className="text-2xl sm:text-3xl font-bold text-slate-900">{streakDays} days</div>
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">{streakDays} days</div>
           <div className="mt-1.5 text-xs text-slate-500">
             {streakDays > 0 ? "Keep it going!" : "Reflect today to start"}
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
-          <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-medium">Today&apos;s Tasks</span>
-            <Clock className="w-4 h-4 text-indigo-600" />
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-card hover:border-indigo-200 transition">
+          <div className="flex items-center justify-between text-slate-500 mb-3">
+            <span className="text-xs font-semibold">Today&apos;s Tasks</span>
+            <span className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+              <Clock className="w-4 h-4" />
+            </span>
           </div>
-          <div className="text-2xl sm:text-3xl font-bold text-slate-900">
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">
             {doneTodayCount}/{todayGoals.length}
           </div>
           <div className="mt-1.5 text-xs text-slate-500">
@@ -299,12 +321,14 @@ export default function StudentHomePage() {
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
-          <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-xs font-medium">Weekly Goals</span>
-            <Layers className="w-4 h-4 text-purple-600" />
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-card hover:border-purple-200 transition">
+          <div className="flex items-center justify-between text-slate-500 mb-3">
+            <span className="text-xs font-semibold">Weekly Goals</span>
+            <span className="w-8 h-8 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
+              <Layers className="w-4 h-4" />
+            </span>
           </div>
-          <div className="text-2xl sm:text-3xl font-bold text-slate-900">
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">
             {weeklyGoals.length}/{maxGoals}
           </div>
           <div className="mt-1.5 text-xs text-slate-500">

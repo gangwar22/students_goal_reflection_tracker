@@ -55,6 +55,30 @@ export function apiFetch(input: string, init: RequestInit = {}): Promise<Respons
   });
 }
 
+export async function parseApiJson<T = any>(res: Response): Promise<T> {
+  const text = await res.text();
+  if (!text || !text.trim()) {
+    if (!res.ok) {
+      throw new Error(
+        res.status >= 500
+          ? "Backend server is not responding on port 5000. Please start the backend server and try again."
+          : `Request failed (HTTP ${res.status})`
+      );
+    }
+    return {} as T;
+  }
+
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(
+      res.status >= 500
+        ? "Backend server returned an unexpected response. Make sure the backend server is running."
+        : "Received invalid response from server."
+    );
+  }
+}
+
 export async function downloadCohortCsv() {
   const res = await apiFetch("/api/admin/export?type=csv");
   if (!res.ok) {

@@ -164,7 +164,7 @@ export default function AdminSettingsPage() {
                 onChange={(e) => setSettings({ ...settings, scoreThresholdAchieved: Number(e.target.value) })}
                 className="w-full px-3 py-2 border rounded-xl text-slate-900"
               />
-              <span className="text-[11px] text-slate-400 block mt-1">PRD Spec: 80% or higher</span>
+              <span className="text-[11px] text-slate-400 block mt-1">Default target: 80% or higher</span>
             </div>
 
             <div>
@@ -179,7 +179,7 @@ export default function AdminSettingsPage() {
                 onChange={(e) => setSettings({ ...settings, scoreThresholdPartial: Number(e.target.value) })}
                 className="w-full px-3 py-2 border rounded-xl text-slate-900"
               />
-              <span className="text-[11px] text-slate-400 block mt-1">PRD Spec: 40% to 79% (Below 40% is Missed)</span>
+              <span className="text-[11px] text-slate-400 block mt-1">Default range: 40% to 79% (Below 40% is Missed)</span>
             </div>
 
             <div>
@@ -223,11 +223,11 @@ export default function AdminSettingsPage() {
         </div>
       </form>
 
-      {/* Scheduled Cron Jobs Control Panel (PRD Section 10) */}
+      {/* Scheduled Automation Jobs */}
       <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4 text-xs">
         <div className="flex items-center space-x-2 text-slate-900 font-bold text-sm">
           <Clock className="w-4 h-4 text-indigo-600" />
-          <span>Scheduled Automation Jobs (PRD Section 10)</span>
+          <span>Scheduled Automation Jobs</span>
         </div>
         <p className="text-slate-500">
           Trigger any scheduled IST background job immediately or wire <code className="font-mono bg-slate-100 px-1.5 py-0.5 rounded">POST /api/cron/run</code> to Vercel Cron / external scheduler.

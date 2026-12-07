@@ -82,7 +82,7 @@ export default function AdminAtRiskPage() {
           </div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">At-Risk Student Intervention</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            PRD Trigger Rule: Students with weekly % below 40% for 2 weeks OR inactive for 3+ days.
+            Automatically flags students scoring below 40% for 2 weeks or inactive for 3+ days.
           </p>
         </div>
 

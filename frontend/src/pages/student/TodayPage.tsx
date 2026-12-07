@@ -11,8 +11,10 @@ import {
   Trash2,
   AlertCircle,
 } from "lucide-react";
+import confetti from "canvas-confetti";
 import { addDays, formatFriendlyDate, getTodayString, isWithinBackfillWindow } from "@/lib/date-utils";
 import { apiFetch } from "@/lib/api";
+import { ListSkeleton } from "@/components/Skeleton";
 
 interface WeeklyGoal {
   id: string;
@@ -223,6 +225,7 @@ export default function TodayGoalsPage() {
       if (!res.ok) throw new Error(data.error || "Save failed");
 
       setShowReflectModal(false);
+      confetti({ particleCount: 45, spread: 55, origin: { y: 0.7 } });
       loadData(selectedDate);
     } catch (err: any) {
       setReflectError(err.message);
@@ -264,7 +267,34 @@ export default function TodayGoalsPage() {
           </button>
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {todayStr && (
+            <div className="flex items-center bg-slate-100 p-1 rounded-xl text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setSelectedDate(addDays(todayStr, -1))}
+                className={`px-2.5 py-1 rounded-lg transition ${
+                  selectedDate === addDays(todayStr, -1)
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Yesterday
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedDate(todayStr)}
+                className={`px-2.5 py-1 rounded-lg transition ${
+                  selectedDate === todayStr
+                    ? "bg-white text-blue-700 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Today
+              </button>
+            </div>
+          )}
+
           <input
             type="date"
             value={selectedDate}
@@ -317,9 +347,7 @@ export default function TodayGoalsPage() {
       {/* Daily Goals List */}
       <div className="space-y-4">
         {loading ? (
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center text-xs text-slate-400">
-            Loading daily tasks...
-          </div>
+          <ListSkeleton rows={3} />
         ) : dailyGoals.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center">
             <Calendar className="w-10 h-10 text-slate-300 mx-auto mb-3" />

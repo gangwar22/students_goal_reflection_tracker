@@ -1,8 +1,25 @@
 import { useState, useEffect } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { BrainCircuit, Lock, Mail, ArrowRight, AlertCircle } from "lucide-react";
-import { apiFetch, setAuthToken } from "@/lib/api";
+import {
+  BrainCircuit,
+  Lock,
+  Mail,
+  ArrowRight,
+  AlertCircle,
+  Eye,
+  EyeOff,
+  Code2,
+  Landmark,
+  Briefcase,
+} from "lucide-react";
+import { apiFetch, parseApiJson, setAuthToken } from "@/lib/api";
 import { SCHOOLS, SchoolCode } from "@/lib/schools";
+
+const SCHOOL_ICONS: Record<SchoolCode, typeof Code2> = {
+  SOP: Code2,
+  SOF: Landmark,
+  SOB: Briefcase,
+};
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -11,6 +28,7 @@ export default function LoginPage() {
   const [selectedSchool, setSelectedSchool] = useState<SchoolCode | "">("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -52,7 +70,7 @@ export default function LoginPage() {
         }),
       });
 
-      const data = await res.json();
+      const data = await parseApiJson(res);
       if (!res.ok) {
         throw new Error(data.error || "Login failed");
       }
@@ -84,7 +102,7 @@ export default function LoginPage() {
       const checkRes = await apiFetch(
         `/api/auth/google?mode=login&school=${encodeURIComponent(selectedSchool)}&format=json`
       );
-      const checkData = await checkRes.json();
+      const checkData = await parseApiJson(checkRes);
       if (!checkRes.ok || !checkData.configured || !checkData.url) {
         throw new Error(
           checkData.message || "Google sign-in is unavailable. Please use email and password."
@@ -99,27 +117,28 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 text-slate-800">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
+    <div className="min-h-screen bg-slate-50 relative overflow-hidden flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 text-slate-800">
+      <div className="pointer-events-none fixed inset-0 bg-grid-pattern opacity-40" />
+      <div className="relative z-10 sm:mx-auto sm:w-full sm:max-w-md text-center">
         <Link to="/" className="inline-flex items-center space-x-2.5">
-          <div className="w-10 h-10 rounded-2xl bg-blue-600 flex items-center justify-center font-bold text-white shadow-md shadow-blue-500/20">
+          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center font-bold text-white shadow-sm">
             <BrainCircuit className="w-5 h-5" />
           </div>
           <span className="font-bold text-xl text-slate-900 tracking-tight">ReflectAI</span>
         </Link>
         <h2 className="mt-5 text-2xl font-bold tracking-tight text-slate-900">
-          Sign in to your account
+          Welcome back
         </h2>
         <p className="mt-1 text-sm text-slate-500">
-          Or{" "}
+          New here?{" "}
           <Link to="/register" className="text-blue-600 hover:text-blue-700 font-semibold">
-            create a new student account
+            Create a student account
           </Link>
         </p>
       </div>
 
-      <div className="mt-7 sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="bg-white py-8 px-6 sm:px-10 shadow-sm border border-slate-200 rounded-3xl">
+      <div className="relative z-10 mt-7 sm:mx-auto sm:w-full sm:max-w-md">
+        <div className="bg-white py-8 px-6 sm:px-9 shadow-card border border-slate-200/90 rounded-3xl">
           {error && (
             <div className="mb-5 bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl text-sm flex items-start space-x-2">
               <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0 text-rose-600" />
@@ -147,6 +166,7 @@ export default function LoginPage() {
             <div className="grid grid-cols-3 gap-2">
               {SCHOOLS.map((sch) => {
                 const active = selectedSchool === sch.code;
+                const Icon = SCHOOL_ICONS[sch.code];
                 return (
                   <button
                     key={sch.code}
@@ -157,18 +177,21 @@ export default function LoginPage() {
                     }}
                     className={`p-2.5 rounded-xl border text-left transition ${
                       active
-                        ? "border-blue-600 bg-blue-50 ring-2 ring-blue-500/20"
+                        ? "border-blue-600 bg-blue-50/90 ring-2 ring-blue-500/20"
                         : "border-slate-200 bg-slate-50/70 hover:bg-slate-100"
                     }`}
                   >
-                    <div
-                      className={`text-sm font-bold ${
-                        active ? "text-blue-700" : "text-slate-800"
-                      }`}
-                    >
-                      {sch.code}
+                    <div className="flex items-center justify-between mb-1">
+                      <span
+                        className={`text-sm font-bold ${
+                          active ? "text-blue-700" : "text-slate-800"
+                        }`}
+                      >
+                        {sch.code}
+                      </span>
+                      <Icon className={`w-3.5 h-3.5 ${active ? "text-blue-600" : "text-slate-400"}`} />
                     </div>
-                    <div className="text-[10px] text-slate-500 leading-tight mt-0.5 truncate">
+                    <div className="text-[10px] text-slate-500 leading-tight truncate">
                       {sch.shortDesc}
                     </div>
                   </button>
@@ -240,13 +263,21 @@ export default function LoginPage() {
                   <Lock className="w-4 h-4" />
                 </div>
                 <input
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="block w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                  className="block w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600"
+                  title={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 

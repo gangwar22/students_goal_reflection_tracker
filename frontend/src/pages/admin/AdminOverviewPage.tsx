@@ -167,7 +167,7 @@ export default function AdminOverviewPage() {
         <div className="space-y-6">
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-3">
             <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-              PRD Success Metrics (Live)
+              Cohort Success Metrics
             </h3>
             <div className="space-y-3 text-xs pt-1">
               <div>

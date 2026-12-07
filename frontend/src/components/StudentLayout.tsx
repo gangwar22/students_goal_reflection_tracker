@@ -148,10 +148,10 @@ export default function StudentLayout() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row">
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex flex-col w-64 bg-slate-900 border-r border-slate-800 text-slate-300 select-none">
-        <div className="h-16 flex items-center justify-between px-4 border-b border-slate-800">
+      <aside className="hidden md:flex flex-col w-64 bg-slate-950 border-r border-slate-800/80 text-slate-300 select-none">
+        <div className="h-16 flex items-center justify-between px-4 border-b border-slate-800/80">
           <Link to="/app" className="flex items-center space-x-2.5">
-            <div className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center font-bold text-white shadow-md shadow-blue-500/25">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center font-bold text-white shadow-sm">
               <BrainCircuit className="w-5 h-5" />
             </div>
             <div>
