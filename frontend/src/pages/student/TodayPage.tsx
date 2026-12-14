@@ -267,7 +267,7 @@ export default function TodayGoalsPage() {
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
           {todayStr && (
             <div className="flex items-center bg-slate-100 p-1 rounded-xl text-[11px] font-semibold">
               <button
@@ -294,12 +294,11 @@ export default function TodayGoalsPage() {
               </button>
             </div>
           )}
-
           <input
             type="date"
             value={selectedDate}
             onChange={(e) => setSelectedDate(e.target.value)}
-            className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-xl bg-slate-50 text-slate-800"
+            className="flex-1 sm:flex-none px-3 py-2 text-xs font-medium border border-slate-300 rounded-xl bg-slate-50 text-slate-800"
           />
 
           <button
@@ -310,7 +309,7 @@ export default function TodayGoalsPage() {
               setAddError(null);
               setShowAddModal(true);
             }}
-            className="inline-flex items-center px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition"
           >
             <Plus className="w-4 h-4 mr-1.5" />
             Add Task
@@ -377,8 +376,8 @@ export default function TodayGoalsPage() {
                 key={dg.id}
                 className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm space-y-4 hover:border-slate-300 transition"
               >
-                <div className="flex items-start justify-between">
-                  <div className="space-y-1">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       {dg.isExtra ? (
                         <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
@@ -404,7 +403,7 @@ export default function TodayGoalsPage() {
                     <h3 className="text-base font-bold text-slate-900 pt-1">{dg.title}</h3>
                   </div>
 
-                  <div className="flex items-center space-x-2 ml-4">
+                  <div className="flex items-center space-x-2 shrink-0">
                     <button
                       onClick={() => handleDeleteGoal(dg.id)}
                       className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg transition"
@@ -535,7 +534,7 @@ export default function TodayGoalsPage() {
       {/* Add Daily Goal Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3 border-slate-100">
               <h3 className="text-lg font-bold text-slate-900">Add Daily Goal</h3>
               <button onClick={() => setShowAddModal(false)} className="text-slate-400 hover:text-slate-600">
@@ -625,13 +624,13 @@ export default function TodayGoalsPage() {
       {/* Reflection Form Modal */}
       {showReflectModal && activeGoal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 space-y-4">
-            <div className="flex items-center justify-between border-b pb-3 border-slate-100">
-              <div>
+          <div className="bg-white rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 border-b pb-3 border-slate-100">
+              <div className="min-w-0">
                 <h3 className="text-base font-bold text-slate-900">
                   Write Daily Reflection
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5 truncate max-w-sm">
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
                   Goal: {activeGoal.title}
                 </p>
               </div>

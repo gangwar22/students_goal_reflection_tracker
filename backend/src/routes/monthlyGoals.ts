@@ -15,6 +15,69 @@ function canManageSobMonthlyGoals(user: NonNullable<Express.Request["user"]>): b
   return false;
 }
 
+async function getSobStudents() {
+  const allStudents = await db.user.findMany({
+    where: { role: "student", isActive: true },
+    include: { batch: { select: { name: true, school: true, track: true } } },
+    orderBy: { name: "asc" },
+  });
+
+  return allStudents
+    .filter(
+      (s) =>
+        inferStudentSchool(s) === "SOB" || normalizeSchoolList(s.allowedSchools).includes("SOB")
+    )
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      email: s.email,
+    }));
+}
+
+async function attachAssignedStudents<T extends { assignedStudentIds?: string[] }>(goals: T[]) {
+  const idSet = new Set<string>();
+  for (const g of goals) {
+    for (const id of g.assignedStudentIds || []) {
+      idSet.add(id);
+    }
+  }
+
+  if (idSet.size === 0) {
+    return goals.map((g) => ({ ...g, assignedStudents: [] as { id: string; name: string; email: string }[] }));
+  }
+
+  const users = await db.user.findMany({
+    where: { id: { in: Array.from(idSet) } },
+    select: { id: true, name: true, email: true },
+  });
+  const userMap = new Map(users.map((u) => [u.id, u]));
+
+  return goals.map((g) => ({
+    ...g,
+    assignedStudents: (g.assignedStudentIds || [])
+      .map((id) => userMap.get(id))
+      .filter((u): u is { id: string; name: string; email: string } => Boolean(u)),
+  }));
+}
+
+// GET /api/monthly-goals/students — Lists active SOB students so SOB Mentor can assign names
+router.get("/students", async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    if (!canManageSobMonthlyGoals(user)) {
+      res.status(403).json({
+        error: "Forbidden: Only Mentors with SOB access can list SOB students for monthly goals.",
+      });
+      return;
+    }
+
+    const students = await getSobStudents();
+    res.json({ students });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // GET /api/monthly-goals
 router.get("/", async (req: Request, res: Response) => {
   try {
@@ -37,25 +100,33 @@ router.get("/", async (req: Request, res: Response) => {
       }
       where.school = { in: mentorSchools };
     } else {
-      // Student sees monthly goals for their approved school(s) / active school
+      // Student sees ONLY monthly goals for their school where their ID is explicitly assigned
       const allowed = normalizeSchoolList(user.allowedSchools);
-      const active = normalizeSchool(user.selectedSchool) || inferStudentSchool({
-        selectedSchool: user.selectedSchool,
-        allowedSchools: user.allowedSchools,
-        batch: user.batchName ? { name: user.batchName, school: user.batchSchool } : null,
-      });
+      const active =
+        normalizeSchool(user.selectedSchool) ||
+        inferStudentSchool({
+          selectedSchool: user.selectedSchool,
+          allowedSchools: user.allowedSchools,
+          batch: user.batchName ? { name: user.batchName, school: user.batchSchool } : null,
+        });
 
-      if (!active || !allowed.includes(active)) {
+      if (!active || (allowed.length > 0 && !allowed.includes(active))) {
         res.json({ monthlyGoals: [], canManage: false });
         return;
       }
       where.school = active;
+      where.assignedStudentIds = { has: user.id };
     }
 
-    const monthlyGoals = await db.schoolMonthlyGoal.findMany({
+    const rawGoals = await db.schoolMonthlyGoal.findMany({
       where,
       orderBy: [{ month: "desc" }, { createdAt: "desc" }],
     });
+
+    const monthlyGoals =
+      user.role === "mentor" || user.role === "admin"
+        ? await attachAssignedStudents(rawGoals)
+        : rawGoals;
 
     res.json({
       monthlyGoals,
@@ -78,7 +149,7 @@ router.post("/", async (req: Request, res: Response) => {
       return;
     }
 
-    const { title, description, month, category, priority } = req.body;
+    const { title, description, month, category, priority, assignedStudentIds } = req.body;
     if (!title || String(title).trim().length < 3) {
       res.status(400).json({ error: "Monthly goal title must be at least 3 characters." });
       return;
@@ -90,6 +161,12 @@ router.post("/", async (req: Request, res: Response) => {
         ? month.trim()
         : getTodayString(user.timezone).substring(0, 7);
 
+    const sobStudents = await getSobStudents();
+    const validSobIds = new Set(sobStudents.map((s) => s.id));
+    const filteredIds = Array.isArray(assignedStudentIds)
+      ? Array.from(new Set(assignedStudentIds.map(String).filter((id) => validSobIds.has(id))))
+      : [];
+
     const created = await db.schoolMonthlyGoal.create({
       data: {
         school: targetSchool,
@@ -98,34 +175,20 @@ router.post("/", async (req: Request, res: Response) => {
         description: description ? String(description).trim() : null,
         category: category ? String(category).trim() : "Career",
         priority: ["Normal", "High", "Critical"].includes(priority) ? priority : "High",
+        assignedStudentIds: filteredIds,
         createdById: user.id,
         createdBy: user.name,
         creatorRole: user.role,
       },
     });
 
-    // Notify all students in that school so everyone sees it immediately
-    const allStudents = await db.user.findMany({
-      where: { role: "student", isActive: true },
-      include: { batch: { select: { name: true, school: true, track: true } } },
-    });
-
-    const targetStudents = allStudents.filter((s) => {
-      const allowed = normalizeSchoolList(s.allowedSchools);
-      return (
-        allowed.includes(targetSchool) ||
-        normalizeSchool(s.selectedSchool) === targetSchool ||
-        inferStudentSchool(s) === targetSchool
-      );
-    });
-
-    if (targetStudents.length > 0) {
+    if (filteredIds.length > 0) {
       await db.notification.createMany({
-        data: targetStudents.map((s) => ({
-          userId: s.id,
+        data: filteredIds.map((studentId) => ({
+          userId: studentId,
           title: `New ${targetSchool} Monthly Goal (${targetMonth})`,
           type: "info",
-          content: `${user.name} added a monthly goal for ${targetSchool}: "${created.title}"`,
+          content: `${user.name} assigned a monthly goal to you: "${created.title}"`,
           link: "/app/monthly",
           channel: "in-app",
           isRead: false,
@@ -139,11 +202,92 @@ router.post("/", async (req: Request, res: Response) => {
         action: "create_school_monthly_goal",
         entity: "school_monthly_goal",
         entityId: created.id,
-        metaJson: JSON.stringify({ school: targetSchool, month: targetMonth, title: created.title }),
+        metaJson: JSON.stringify({
+          school: targetSchool,
+          month: targetMonth,
+          title: created.title,
+          assignedCount: filteredIds.length,
+        }),
       },
     });
 
-    res.json({ monthlyGoal: created, notifiedStudents: targetStudents.length });
+    const [enriched] = await attachAssignedStudents([created]);
+    res.json({ monthlyGoal: enriched, notifiedStudents: filteredIds.length });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// PATCH /api/monthly-goals/:id/students — Add/update students assigned to an SOB monthly goal
+router.patch("/:id/students", async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    if (!canManageSobMonthlyGoals(user)) {
+      res.status(403).json({
+        error: "Forbidden: Only Mentors with SOB access can assign students to SOB Monthly Goals.",
+      });
+      return;
+    }
+
+    const id = String(req.params.id);
+    const existing = await db.schoolMonthlyGoal.findUnique({ where: { id } });
+    if (!existing) {
+      res.status(404).json({ error: "Monthly goal not found" });
+      return;
+    }
+    if (existing.school !== "SOB") {
+      res.status(403).json({ error: "Forbidden: Mentors can only manage SOB monthly goals." });
+      return;
+    }
+
+    const rawIds: unknown[] = Array.isArray(req.body?.studentIds) ? req.body.studentIds : [];
+    const sobStudents = await getSobStudents();
+    const validSobIds = new Set(sobStudents.map((s) => s.id));
+    const nextIds: string[] = Array.from(
+      new Set<string>(rawIds.map(String).filter((sid) => validSobIds.has(sid)))
+    );
+
+    const prevSet = new Set(existing.assignedStudentIds || []);
+    const newlyAddedIds = nextIds.filter((sid) => !prevSet.has(sid));
+
+    const updated = await db.schoolMonthlyGoal.update({
+      where: { id },
+      data: { assignedStudentIds: nextIds },
+    });
+
+    if (newlyAddedIds.length > 0) {
+      await db.notification.createMany({
+        data: newlyAddedIds.map((studentId) => ({
+          userId: studentId,
+          title: `New SOB Monthly Goal (${existing.month})`,
+          type: "info",
+          content: `${user.name} assigned you the monthly goal: "${existing.title}"`,
+          link: "/app/monthly",
+          channel: "in-app",
+          isRead: false,
+        })),
+      });
+    }
+
+    await db.auditLog.create({
+      data: {
+        actorId: user.id,
+        action: "assign_sob_monthly_goal_students",
+        entity: "school_monthly_goal",
+        entityId: id,
+        metaJson: JSON.stringify({
+          totalAssigned: nextIds.length,
+          newlyAdded: newlyAddedIds.length,
+        }),
+      },
+    });
+
+    const [enriched] = await attachAssignedStudents([updated]);
+    res.json({
+      monthlyGoal: enriched,
+      notifiedStudents: newlyAddedIds.length,
+      message: `Updated assigned students (${nextIds.length} student${nextIds.length === 1 ? "" : "s"}).`,
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -167,7 +311,7 @@ router.delete("/:id", async (req: Request, res: Response) => {
       return;
     }
 
-    if (user.role === "mentor" && existing.school !== "SOB") {
+    if (existing.school !== "SOB") {
       res.status(403).json({ error: "Forbidden: Mentors can only delete SOB monthly goals." });
       return;
     }

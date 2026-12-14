@@ -59,21 +59,11 @@ npm run dev
 
 ## Deployment Guide
 
-<<<<<<< HEAD
-### 1. Create the frontend project on Vercel
-
-Import this repository into Vercel and set:
-
-- **Root Directory:** `frontend`
-- **Framework:** Vite
-- **Install Command:** `npm ci --include=dev`
-- **Build Command:** `npm run build`
-=======
 ### Option 1: One-Click Blueprint on Render (`render.yaml`)
 The repository includes a root [`render.yaml`](./render.yaml) defining both `reflectai-backend` (Node web service with `/health` check) and `reflectai-frontend` (static site with SPA rewrite).
 1. Connect this GitHub repo in **Render -> Blueprints**.
 2. Set `DATABASE_URL` (MongoDB Atlas), `FRONTEND_URL`, `BACKEND_URL` on the backend service, and `VITE_API_URL` on the frontend service.
-3. Push schema & optionally seed demo data from `backend/`:
+3. Push schema & optionally seed the admin account from `backend/`:
    ```bash
    npx prisma db push
    npm run prisma:seed   # Optional
@@ -96,8 +86,9 @@ The repository includes a root [`render.yaml`](./render.yaml) defining both `ref
 
 ### Option 3: Deploy Frontend Separately (Vercel / Netlify / Cloudflare Pages / Render Static)
 - **Root Directory:** `frontend` (SPA routing pre-configured via `frontend/vercel.json` and `frontend/public/_redirects`)
-- **Build Command:** `npm ci --include=dev && npm run build`
->>>>>>> 5a6d525 (Add the changes in admin dashbaord mentor dashboard)
+- **Framework:** Vite
+- **Install Command:** `npm ci --include=dev`
+- **Build Command:** `npm run build`
 - **Output Directory:** `dist`
 
 The initial Vercel build does not require the API to be live. Set `VITE_API_URL` to the Render service origin after the backend service has been created, then redeploy the frontend.

@@ -502,7 +502,7 @@ export default function StudentHomePage() {
                 </Link>
               </div>
               <div className="space-y-2">
-                {schoolMonthlyGoals.slice(0, 3).map((mg) => (
+                {schoolMonthlyGoals.slice(0, 5).map((mg) => (
                   <div
                     key={mg.id}
                     className="p-3 rounded-xl bg-amber-50/50 border border-amber-200/70 space-y-1"
@@ -515,6 +515,9 @@ export default function StudentHomePage() {
                     {mg.description && (
                       <p className="text-[11px] text-slate-600 line-clamp-2">{mg.description}</p>
                     )}
+                    <div className="text-[10px] text-slate-400">
+                      Assigned by {mg.createdBy}
+                    </div>
                   </div>
                 ))}
               </div>

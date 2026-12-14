@@ -306,7 +306,7 @@ export default function ProfilePage() {
           </div>
         )}
 
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {SCHOOLS.map((sch) => {
             const active = mentorSchool === sch.code;
             return (

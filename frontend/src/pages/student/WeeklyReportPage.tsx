@@ -204,12 +204,12 @@ function WeeklyReportContent() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
           {weeks.length > 0 && (
             <select
               value={selectedWeekId}
               onChange={(e) => handleWeekChange(e.target.value)}
-              className="px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold bg-slate-50 text-slate-800"
+              className="w-full sm:w-auto max-w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold bg-slate-50 text-slate-800"
             >
               {weeks.map((w) => (
                 <option key={w.id} value={w.id}>
@@ -337,7 +337,7 @@ function WeeklyReportContent() {
                 </p>
 
                 {/* Fairness Thumbs Feedback (PRD page 1 metric) */}
-                <div className="pt-3 flex items-center space-x-3 text-xs no-print">
+                <div className="pt-3 flex flex-wrap items-center gap-2.5 text-xs no-print">
                   <span className="text-slate-300">Was this AI score fair?</span>
                   <button
                     onClick={() => handleFairnessVote("fair")}
@@ -667,7 +667,7 @@ function WeeklyReportContent() {
       {/* Arithmetic Breakdown Modal */}
       {showBreakdownModal && data?.breakdown && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3 border-slate-100">
               <h3 className="text-base font-bold text-slate-900 flex items-center">
                 <Calculator className="w-4 h-4 mr-2 text-blue-600" />
@@ -721,7 +721,7 @@ function WeeklyReportContent() {
       {/* Score Dispute Modal */}
       {showDisputeModal && disputeGoal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3 border-slate-100">
               <h3 className="text-base font-bold text-slate-900">
                 Dispute AI Score (Feature F14)

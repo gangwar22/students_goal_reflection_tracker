@@ -103,9 +103,9 @@ export default function AdminDisputesPage() {
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3 border-slate-100">
                 <div>
-                  <div className="flex items-center space-x-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-slate-900 text-sm">{d.user?.name}</span>
-                    <span className="text-xs text-slate-400">({d.user?.email})</span>
+                    <span className="text-xs text-slate-400 break-all">({d.user?.email})</span>
                     <span
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                         d.status === "pending"
@@ -171,7 +171,7 @@ export default function AdminDisputesPage() {
       {/* Resolution Modal */}
       {selectedDispute && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3 border-slate-100">
               <h3 className="text-base font-bold text-slate-900 flex items-center">
                 <Scale className="w-4 h-4 mr-2 text-indigo-600" />
@@ -217,17 +217,17 @@ export default function AdminDisputesPage() {
                 />
               </div>
 
-              <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={() => handleResolve("reject")}
-                  className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl font-semibold transition"
+                  className="w-full sm:w-auto px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl font-semibold transition"
                 >
                   Reject &amp; Uphold AI Score
                 </button>
 
-                <div className="flex space-x-2">
+                <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setSelectedDispute(null)}

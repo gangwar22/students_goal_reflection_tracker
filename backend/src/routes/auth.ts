@@ -679,54 +679,8 @@ router.post("/google", async (req: Request, res: Response) => {
     let googleId: string | undefined;
     let avatar: string | undefined;
 
-<<<<<<< HEAD
     if (!credential) {
       res.status(400).json({ error: "A verified Google credential is required." });
-=======
-    if (credential) {
-      const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${credential}`);
-      if (!verifyRes.ok) {
-        res.status(401).json({ error: "Google verification failed. Invalid Google ID token." });
-        return;
-      }
-      const googleData: any = await verifyRes.json();
-      if (googleData.email_verified === false || googleData.email_verified === "false") {
-        res.status(401).json({ error: "Google email is not verified." });
-        return;
-      }
-      const expectedClientId = process.env.GOOGLE_CLIENT_ID?.trim();
-      if (expectedClientId && googleData.aud && googleData.aud !== expectedClientId) {
-        res.status(401).json({ error: "Google token audience mismatch." });
-        return;
-      }
-      email = (googleData.email || "").toLowerCase().trim();
-      name = googleData.name || googleData.given_name || email.split("@")[0];
-      googleId = googleData.sub;
-      avatar = googleData.picture;
-    } else if (directEmail) {
-      const oauthConfigured = Boolean(
-        process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()
-      );
-      const allowDemoBypass =
-        process.env.NODE_ENV !== "production" || process.env.ALLOW_DEMO_GOOGLE_BYPASS === "true";
-      if (oauthConfigured || !allowDemoBypass) {
-        res.status(403).json({
-          error: "Direct email sign-in is disabled. Please sign in with email/password or Google OAuth.",
-        });
-        return;
-      }
-      email = String(directEmail).toLowerCase().trim();
-      name = directName?.trim() || email.split("@")[0];
-      const existing = await db.user.findUnique({ where: { email }, select: { role: true } });
-      if (existing && existing.role !== "student") {
-        res.status(403).json({
-          error: "Staff accounts must sign in with password or configured Google OAuth.",
-        });
-        return;
-      }
-    } else {
-      res.status(400).json({ error: "Google credentials or email are required." });
->>>>>>> 5a6d525 (Add the changes in admin dashbaord mentor dashboard)
       return;
     }
 

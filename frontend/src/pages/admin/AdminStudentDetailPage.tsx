@@ -152,7 +152,7 @@ export default function AdminStudentDetailPage() {
       )}
 
       {/* Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 text-xs font-semibold">
+      <div className="flex items-center gap-1 overflow-x-auto flex-nowrap whitespace-nowrap border-b border-slate-200 text-xs font-semibold">
         {[
           { id: "goals", label: `Weekly & Daily Goals (${student.weeks?.length || 0})` },
           { id: "reports", label: "AI Reflection Reports" },
@@ -250,7 +250,7 @@ export default function AdminStudentDetailPage() {
 
             return (
               <div key={w.id} className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4">
-                <div className="flex items-center justify-between border-b pb-3 border-slate-100">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3 border-slate-100">
                   <div>
                     <span className="text-xs font-bold text-indigo-600 uppercase">Week Report</span>
                     <h3 className="text-base font-bold text-slate-900">{w.weekStart} &rarr; {w.weekEnd}</h3>

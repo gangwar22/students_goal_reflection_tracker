@@ -163,7 +163,7 @@ export default function LoginPage() {
             <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
               Select Your School *
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
               {SCHOOLS.map((sch) => {
                 const active = selectedSchool === sch.code;
                 const Icon = SCHOOL_ICONS[sch.code];
@@ -290,17 +290,13 @@ export default function LoginPage() {
               <ArrowRight className="w-4 h-4 ml-2" />
             </button>
           </form>
-<<<<<<< HEAD
-
-=======
->>>>>>> 5a6d525 (Add the changes in admin dashbaord mentor dashboard)
         </div>
       </div>
 
       {/* Google Login Modal */}
       {showGoogleModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3 border-slate-100">
               <div className="flex items-center space-x-2">
                 <svg className="w-5 h-5" viewBox="0 0 24 24">

@@ -98,6 +98,19 @@ export default function StudentLayout() {
     };
   }, [user?.requestedRole, navigate]);
 
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [mobileMenuOpen]);
+
   const handleLogout = async () => {
     await apiFetch("/api/auth/me", { method: "POST" }).catch(() => {});
     clearAuthToken();
@@ -168,7 +181,7 @@ export default function StudentLayout() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row">
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex flex-col w-64 bg-slate-950 border-r border-slate-800/80 text-slate-300 select-none">
+      <aside className="hidden md:flex flex-col w-64 md:sticky md:top-0 md:h-screen shrink-0 bg-slate-950 border-r border-slate-800/80 text-slate-300 select-none">
         <div className="h-16 flex items-center justify-between px-4 border-b border-slate-800/80">
           <Link to="/app" className="flex items-center space-x-2.5">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center font-bold text-white shadow-sm">
@@ -269,7 +282,7 @@ export default function StudentLayout() {
         </div>
       )}
 
-      <main className="flex-1 flex flex-col min-w-0 overflow-y-auto">
+      <main className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
         <Outlet />
       </main>
     </div>

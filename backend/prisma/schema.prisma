@@ -300,18 +300,19 @@ model MentorComment {
 }
 
 model SchoolMonthlyGoal {
-  id          String   @id @default(auto()) @map("_id") @db.ObjectId
-  school      String   @default("SOB") // "SOB", "SOP", "SOF"
-  month       String   // YYYY-MM
-  title       String
-  description String?
-  category    String   @default("Technical")
-  priority    String   @default("High") // "Normal", "High", "Critical"
-  createdById String   @db.ObjectId
-  createdBy   String
-  creatorRole String
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id                 String   @id @default(auto()) @map("_id") @db.ObjectId
+  school             String   @default("SOB") // "SOB", "SOP", "SOF"
+  month              String   // YYYY-MM
+  title              String
+  description        String?
+  category           String   @default("Technical")
+  priority           String   @default("High") // "Normal", "High", "Critical"
+  assignedStudentIds String[] @default([]) @db.ObjectId
+  createdById        String   @db.ObjectId
+  createdBy          String
+  creatorRole        String
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
   @@index([school, month])
 }

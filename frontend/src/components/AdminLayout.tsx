@@ -83,6 +83,19 @@ export default function AdminLayout() {
     loadMe();
   }, []);
 
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [mobileOpen]);
+
   const handleAdminLogin = async (emailVal: string, passwordVal: string) => {
     setLoginError(null);
     setLoginBusy(true);
@@ -314,7 +327,7 @@ export default function AdminLayout() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row">
       {/* Desktop Admin Sidebar */}
-      <aside className="hidden md:flex flex-col w-64 bg-slate-950 border-r border-slate-800/80 text-slate-300 select-none">
+      <aside className="hidden md:flex flex-col w-64 md:sticky md:top-0 md:h-screen shrink-0 bg-slate-950 border-r border-slate-800/80 text-slate-300 select-none">
         <div className="h-16 flex items-center justify-between px-4 border-b border-slate-800/80">
           <Link to="/admin" className="flex items-center space-x-2.5">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center font-bold text-white shadow-sm">
@@ -447,7 +460,7 @@ export default function AdminLayout() {
         </div>
       )}
 
-      <main className="flex-1 flex flex-col min-w-0 overflow-y-auto">
+      <main className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
         {mentorLocked ? (
           <div className="flex-1 flex items-center justify-center p-4 sm:p-8">
             <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xl max-w-lg w-full p-6 sm:p-8 space-y-6">
@@ -500,7 +513,7 @@ export default function AdminLayout() {
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
                   Select Your School to Request Access
                 </label>
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   {SCHOOLS.map((sch) => {
                     const active = requestSchool === sch.code;
                     return (

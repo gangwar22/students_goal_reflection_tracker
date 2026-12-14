@@ -9,14 +9,6 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-<<<<<<< HEAD
-      - key: DATABASE_URL
-        sync: false
-      - key: JWT_SECRET
-        sync: false
-      - key: FRONTEND_URL
-        sync: false
-=======
       - key: PORT
         value: 5000
       - key: DATABASE_URL
@@ -55,4 +47,3 @@ services:
     envVars:
       - key: VITE_API_URL
         sync: false
->>>>>>> 5a6d525 (Add the changes in admin dashbaord mentor dashboard)

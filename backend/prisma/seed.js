@@ -1,10 +1,6 @@
 const path = require("path");
 require("dotenv").config({ path: path.resolve(__dirname, "../.env") });
-<<<<<<< HEAD
-const { PrismaClient } = require("@reflectai/prisma");
-=======
 const { PrismaClient } = require("../node_modules/@reflectai/prisma");
->>>>>>> 5a6d525 (Add the changes in admin dashbaord mentor dashboard)
 const bcrypt = require("bcryptjs");
 
 if (process.env.NODE_ENV === "production") {

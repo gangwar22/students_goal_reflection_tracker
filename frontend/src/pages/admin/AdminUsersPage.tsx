@@ -234,8 +234,189 @@ export default function AdminUsersPage() {
         </div>
       </div>
 
+      {/* Mobile User Cards */}
+      <div className="md:hidden space-y-3">
+        {filtered.map((u) => {
+          const allowed: string[] = Array.isArray(u.allowedSchools) ? u.allowedSchools : [];
+          return (
+            <div
+              key={u.id}
+              className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm space-y-3 text-xs"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900 text-sm truncate">{u.name}</div>
+                  <div className="text-[11px] text-slate-400 truncate">{u.email}</div>
+                </div>
+                <span
+                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                    u.isActive
+                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                      : "bg-rose-50 text-rose-700 border border-rose-200"
+                  }`}
+                >
+                  {u.isActive ? "Active" : "Deactivated"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-[10px] font-semibold uppercase text-slate-400 block mb-1">Role</span>
+                  <select
+                    value={u.role}
+                    onChange={(e) =>
+                      handlePatchUser({ userId: u.id, role: e.target.value }, "User role updated!")
+                    }
+                    className="w-full font-semibold px-2 py-1.5 rounded-lg text-[11px] uppercase border bg-slate-50 text-slate-800"
+                  >
+                    <option value="student">STUDENT</option>
+                    <option value="mentor">MENTOR</option>
+                    <option value="admin">ADMIN</option>
+                  </select>
+                </div>
+
+                <div>
+                  <span className="text-[10px] font-semibold uppercase text-slate-400 block mb-1">Batch</span>
+                  <select
+                    value={u.batchId || ""}
+                    onChange={(e) =>
+                      handlePatchUser({ userId: u.id, batchId: e.target.value || null }, "Batch assigned!")
+                    }
+                    className="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-[11px] bg-white text-slate-700"
+                  >
+                    <option value="">Unassigned</option>
+                    {batches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        [{b.school || "SOP"}] {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {(u.role === "student" || u.role === "mentor") && (
+                <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                  <span className="text-[10px] font-semibold uppercase text-slate-400 block">
+                    School Access (SOP / SOF / SOB)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {SCHOOLS.map((sch) => {
+                      const hasSingle = allowed.length === 1 && allowed[0] === sch.code;
+                      const has = allowed.includes(sch.code);
+                      return (
+                        <button
+                          key={sch.code}
+                          type="button"
+                          onClick={() =>
+                            handlePatchUser(
+                              {
+                                userId: u.id,
+                                role: u.requestedRole === "mentor" ? "mentor" : u.role,
+                                allowedSchools: [sch.code],
+                                selectedSchool: sch.code,
+                              },
+                              u.requestedRole === "mentor"
+                                ? `Approved ${u.name} as Mentor for ${sch.code}!`
+                                : `${u.name} (${u.role}) granted access to ${sch.code} only!`
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition ${
+                            hasSingle
+                              ? "bg-blue-600 text-white border-blue-600"
+                              : has
+                              ? "bg-blue-50 text-blue-700 border-blue-300"
+                              : "bg-slate-50 text-slate-500 border-slate-200"
+                          }`}
+                        >
+                          {sch.code}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePatchUser(
+                          { userId: u.id, allowedSchools: ["SOP", "SOF", "SOB"] },
+                          `${u.name} (${u.role}) granted access to all schools!`
+                        )
+                      }
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold border ${
+                        allowed.length === 3
+                          ? "bg-emerald-600 text-white border-emerald-600"
+                          : "bg-slate-50 text-slate-500 border-slate-200"
+                      }`}
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePatchUser(
+                          { userId: u.id, allowedSchools: [] },
+                          `Revoked school access for ${u.name}.`
+                        )
+                      }
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold border ${
+                        allowed.length === 0
+                          ? "bg-rose-600 text-white border-rose-600"
+                          : "bg-slate-50 text-slate-400 border-slate-200"
+                      }`}
+                    >
+                      None
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100 gap-2">
+                {u.role === "student" ? (
+                  <select
+                    value={u.mentorId || ""}
+                    onChange={(e) =>
+                      handlePatchUser({ userId: u.id, mentorId: e.target.value || null }, "Mentor assigned!")
+                    }
+                    className="flex-1 px-2 py-1.5 border border-slate-200 rounded-lg text-[11px] bg-white text-slate-700"
+                  >
+                    <option value="">No Mentor</option>
+                    {mentors.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-[11px] text-slate-400">Staff Account</span>
+                )}
+
+                <div className="flex items-center space-x-1 shrink-0">
+                  <button
+                    onClick={() => setResetUserId(u.id)}
+                    className="p-2 text-slate-500 hover:text-indigo-600 rounded-lg bg-slate-50 hover:bg-indigo-50 transition"
+                    title="Reset Password"
+                  >
+                    <KeyRound className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() =>
+                      handlePatchUser(
+                        { userId: u.id, isActive: !u.isActive },
+                        u.isActive ? "User deactivated" : "User activated"
+                      )
+                    }
+                    className="p-2 text-slate-500 hover:text-rose-600 rounded-lg bg-slate-50 hover:bg-rose-50 transition"
+                    title={u.isActive ? "Deactivate" : "Activate"}
+                  >
+                    {u.isActive ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
       {/* Users Table */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+      <div className="hidden md:block bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-slate-600 font-semibold uppercase tracking-wider border-b border-slate-200">
@@ -457,7 +638,7 @@ export default function AdminUsersPage() {
       {/* Add User Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3 border-slate-100">
               <h3 className="text-base font-bold text-slate-900">Add New Account</h3>
               <button onClick={() => setShowAddModal(false)} className="text-slate-400 hover:text-slate-600">✕</button>
@@ -599,7 +780,7 @@ export default function AdminUsersPage() {
       {/* Password Reset Modal */}
       {resetUserId && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3 border-slate-100">
               <h3 className="text-base font-bold text-slate-900">Reset User Password</h3>
               <button onClick={() => setResetUserId(null)} className="text-slate-400 hover:text-slate-600">✕</button>
