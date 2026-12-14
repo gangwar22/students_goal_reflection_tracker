@@ -15,7 +15,6 @@ import {
   X,
   Clock,
   Sparkles,
-  GraduationCap,
 } from "lucide-react";
 import NotificationBell from "@/components/NotificationBell";
 import { apiFetch, clearAuthToken } from "@/lib/api";
@@ -28,6 +27,8 @@ interface UserProfile {
   batchName?: string;
   selectedSchool?: string | null;
   allowedSchools?: string[];
+  requestedRole?: string | null;
+  requestedSchool?: string | null;
   timezone: string;
 }
 
@@ -77,6 +78,26 @@ export default function StudentLayout() {
       .catch(() => {});
   }, [navigate]);
 
+  useEffect(() => {
+    if (user?.requestedRole !== "mentor") return;
+    const checkApproval = () => {
+      apiFetch("/api/auth/me")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.user?.role === "mentor" || data?.user?.role === "admin") {
+            navigate("/admin", { replace: true });
+          }
+        })
+        .catch(() => {});
+    };
+    const interval = setInterval(checkApproval, 10000);
+    window.addEventListener("focus", checkApproval);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", checkApproval);
+    };
+  }, [user?.requestedRole, navigate]);
+
   const handleLogout = async () => {
     await apiFetch("/api/auth/me", { method: "POST" }).catch(() => {});
     clearAuthToken();
@@ -94,9 +115,8 @@ export default function StudentLayout() {
       ],
     },
     {
-      title: "Progress & Courses",
+      title: "Progress & Account",
       items: [
-        { label: "Courses", href: "/app/courses", icon: GraduationCap },
         { label: "Calendar", href: "/app/monthly", icon: Calendar },
         { label: "Learning Notes", href: "/app/learnings", icon: BookOpen },
         { label: "Past Weeks", href: "/app/history", icon: History },
@@ -194,7 +214,11 @@ export default function StudentLayout() {
             </div>
             <div className="truncate text-xs">
               <div className="font-medium text-white truncate">{user?.name || "Loading..."}</div>
-              <div className="text-slate-400 truncate text-[11px]">{user?.email}</div>
+              <div className="text-slate-400 truncate text-[11px]">
+                {user?.requestedRole === "mentor"
+                  ? `Mentor Pending (${user.requestedSchool || ""})`
+                  : user?.email}
+              </div>
             </div>
           </div>
           <button

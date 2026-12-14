@@ -23,7 +23,7 @@ export default function AdminUsersPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("student");
-  const [school, setSchool] = useState<SchoolCode>("SOP");
+  const [school, setSchool] = useState<SchoolCode | "">("SOP");
   const [batchId, setBatchId] = useState("");
   const [mentorId, setMentorId] = useState("");
 
@@ -62,8 +62,15 @@ export default function AdminUsersPage() {
           email,
           password,
           role,
-          school: role === "student" || role === "mentor" ? school : undefined,
-          allowedSchools: role === "student" || role === "mentor" ? [school] : [],
+          school: (role === "student" || role === "mentor") && school ? school : undefined,
+          allowedSchools:
+            role === "student"
+              ? [school || "SOP"]
+              : role === "mentor"
+              ? school
+                ? [school]
+                : []
+              : [],
           batchId: role === "student" ? batchId || null : null,
           mentorId: role === "student" ? mentorId || null : null,
         }),
@@ -106,6 +113,8 @@ export default function AdminUsersPage() {
     setNewPassword("");
   };
 
+  const pendingMentorRequests = users.filter((u) => u.requestedRole === "mentor");
+
   const filtered = users.filter(
     (u) =>
       u.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -143,6 +152,74 @@ export default function AdminUsersPage() {
         </div>
       )}
 
+      {/* Pending Mentor Access Requests */}
+      {pendingMentorRequests.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-amber-900">
+              Pending Mentor Access Requests ({pendingMentorRequests.length})
+            </h2>
+            <span className="text-[11px] text-amber-700 font-medium">
+              Approve to grant full Mentor access for the requested school
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {pendingMentorRequests.map((u) => {
+              const reqSchool = (u.requestedSchool || u.selectedSchool || "SOP") as SchoolCode;
+              return (
+                <div
+                  key={u.id}
+                  className="bg-white border border-amber-200 rounded-xl p-3.5 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 truncate">{u.name}</div>
+                    <div className="text-[11px] text-slate-500 truncate">{u.email}</div>
+                    <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                      Requested Mentor &bull; {reqSchool}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePatchUser(
+                          {
+                            userId: u.id,
+                            role: "mentor",
+                            allowedSchools: [reqSchool],
+                            selectedSchool: reqSchool,
+                          },
+                          `Approved ${u.name} as Mentor for ${reqSchool}!`
+                        )
+                      }
+                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold transition"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePatchUser(
+                          {
+                            userId: u.id,
+                            requestedRole: null,
+                            requestedSchool: null,
+                          },
+                          `Declined Mentor request for ${u.name}.`
+                        )
+                      }
+                      className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold transition"
+                    >
+                      Decline
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Search Bar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
         <div className="relative w-full sm:w-80">
@@ -165,7 +242,7 @@ export default function AdminUsersPage() {
               <tr>
                 <th className="py-3 px-4">User</th>
                 <th className="py-3 px-4">Role</th>
-                <th className="py-3 px-4">School Access (Courses)</th>
+                <th className="py-3 px-4">School (SOP / SOF / SOB)</th>
                 <th className="py-3 px-4">Assigned Batch</th>
                 <th className="py-3 px-4">Assigned Mentor</th>
                 <th className="py-3 px-4">Status</th>
@@ -215,10 +292,13 @@ export default function AdminUsersPage() {
                                     handlePatchUser(
                                       {
                                         userId: u.id,
+                                        role: u.requestedRole === "mentor" ? "mentor" : u.role,
                                         allowedSchools: [sch.code],
                                         selectedSchool: sch.code,
                                       },
-                                      `${u.name} (${u.role}) granted access to ${sch.code} only!`
+                                      u.requestedRole === "mentor"
+                                        ? `Approved ${u.name} as Mentor for ${sch.code}!`
+                                        : `${u.name} (${u.role}) granted access to ${sch.code} only!`
                                     )
                                   }
                                   title={`Grant ${sch.code} (${sch.name}) access only`}
@@ -268,22 +348,29 @@ export default function AdminUsersPage() {
                               None
                             </button>
                           </div>
-                          {u.requestedSchool && !allowed.includes(u.requestedSchool) && (
+                          {(u.requestedRole === "mentor" ||
+                            (u.requestedSchool && !allowed.includes(u.requestedSchool))) && (
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                const targetSchool = u.requestedSchool || u.selectedSchool || "SOP";
                                 handlePatchUser(
                                   {
                                     userId: u.id,
-                                    allowedSchools: [u.requestedSchool],
-                                    selectedSchool: u.requestedSchool,
+                                    role: u.requestedRole === "mentor" ? "mentor" : u.role,
+                                    allowedSchools: [targetSchool],
+                                    selectedSchool: targetSchool,
                                   },
-                                  `Approved ${u.requestedSchool} access for ${u.name}!`
-                                )
-                              }
+                                  u.requestedRole === "mentor"
+                                    ? `Approved ${u.name} as Mentor for ${targetSchool}!`
+                                    : `Approved ${targetSchool} access for ${u.name}!`
+                                );
+                              }}
                               className="inline-flex items-center px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-bold border border-amber-300"
                             >
-                              Requested {u.requestedSchool} &bull; Approve
+                              {u.requestedRole === "mentor"
+                                ? `Requested Mentor (${u.requestedSchool || "SOP"}) • Approve`
+                                : `Requested ${u.requestedSchool} • Approve`}
                             </button>
                           )}
                         </div>
@@ -416,7 +503,12 @@ export default function AdminUsersPage() {
                   <label className="block font-semibold text-slate-700 uppercase mb-1">Role</label>
                   <select
                     value={role}
-                    onChange={(e) => setRole(e.target.value)}
+                    onChange={(e) => {
+                      const nextRole = e.target.value;
+                      setRole(nextRole);
+                      if (nextRole === "mentor") setSchool("");
+                      else if (!school) setSchool("SOP");
+                    }}
                     className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900"
                   >
                     <option value="student">Student</option>
@@ -450,9 +542,12 @@ export default function AdminUsersPage() {
                     </label>
                     <select
                       value={school}
-                      onChange={(e) => setSchool(e.target.value as SchoolCode)}
+                      onChange={(e) => setSchool(e.target.value as SchoolCode | "")}
                       className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900"
                     >
+                      {role === "mentor" && (
+                        <option value="">No Access Yet (Mentor requests school)</option>
+                      )}
                       {SCHOOLS.map((s) => (
                         <option key={s.code} value={s.code}>
                           {s.code} — {s.name}

@@ -3,7 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
+<<<<<<< HEAD
     "node": "22.x"
+=======
+    "node": ">=20.0.0"
+>>>>>>> 5a6d525 (Add the changes in admin dashbaord mentor dashboard)
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
@@ -12,9 +16,13 @@
     "postinstall": "prisma generate",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
+<<<<<<< HEAD
     "prisma:seed": "node prisma/seed.js",
     "prisma:seed:demo": "node prisma/seed-demo-extra.js",
     "prisma:bootstrap-admin": "node prisma/bootstrap-admin.js"
+=======
+    "prisma:seed": "node prisma/seed.js"
+>>>>>>> 5a6d525 (Add the changes in admin dashbaord mentor dashboard)
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",

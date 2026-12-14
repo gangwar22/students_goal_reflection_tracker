@@ -169,6 +169,9 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
 
 const server = app.listen(PORT, "0.0.0.0", async () => {
   console.log(`ReflectAI Backend API (Express) listening on http://localhost:${PORT}`);
+  if (process.env.NODE_ENV === "production" && !process.env.FRONTEND_URL) {
+    console.warn("[config] FRONTEND_URL is not set; OAuth redirects and email links will fall back to localhost.");
+  }
   try {
     await db.$connect();
     await db.$runCommandRaw({ ping: 1 });

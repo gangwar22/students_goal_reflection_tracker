@@ -8,18 +8,34 @@ import {
   Bell,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { getSchoolBadgeClass, SCHOOLS, SchoolCode } from "@/lib/schools";
 
 export default function AdminAtRiskPage() {
   const [atRiskStudents, setAtRiskStudents] = useState<any[]>([]);
+  const [selectedSchool, setSelectedSchool] = useState<"ALL" | SchoolCode>("ALL");
+  const [allowedSchools, setAllowedSchools] = useState<SchoolCode[]>(["SOP", "SOF", "SOB"]);
   const [nudgeMsg, setNudgeMsg] = useState<string | null>(null);
   const [nudgingId, setNudgingId] = useState<string | null>(null);
   const [dispatching, setDispatching] = useState(false);
 
   const fetchAtRisk = async () => {
     try {
-      const res = await apiFetch("/api/admin/students?risk=true");
-      const json = await res.json();
+      const [riskRes, meRes] = await Promise.all([
+        apiFetch("/api/admin/students?risk=true"),
+        apiFetch("/api/auth/me"),
+      ]);
+      const json = await riskRes.json();
       setAtRiskStudents(json.students || []);
+
+      if (meRes.ok) {
+        const meJson = await meRes.json();
+        if (meJson.user?.role === "mentor" && Array.isArray(meJson.user.allowedSchools)) {
+          setAllowedSchools(meJson.user.allowedSchools);
+          if (meJson.user.allowedSchools.length === 1) {
+            setSelectedSchool(meJson.user.allowedSchools[0]);
+          }
+        }
+      }
     } catch (err) {
       console.error(err);
     }
@@ -28,6 +44,12 @@ export default function AdminAtRiskPage() {
   useEffect(() => {
     fetchAtRisk();
   }, []);
+
+  const visibleSchools = SCHOOLS.filter((s) => allowedSchools.includes(s.code));
+  const filteredAtRisk =
+    selectedSchool === "ALL"
+      ? atRiskStudents
+      : atRiskStudents.filter((st) => st.school === selectedSchool);
 
   const handleNudge = async (id: string) => {
     setNudgingId(id);
@@ -105,16 +127,68 @@ export default function AdminAtRiskPage() {
         </div>
       )}
 
+      {/* Course-Wise At-Risk Filter Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {visibleSchools.length > 1 && (
+          <button
+            type="button"
+            onClick={() => setSelectedSchool("ALL")}
+            className={`text-left p-4 rounded-2xl border bg-white shadow-sm transition ${
+              selectedSchool === "ALL"
+                ? "border-rose-500 ring-2 ring-rose-500/20"
+                : "border-slate-200/80 hover:border-slate-300"
+            }`}
+          >
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              All Courses
+            </div>
+            <div className="text-2xl font-black text-slate-900 mt-1">
+              {atRiskStudents.length}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">Total at-risk</div>
+          </button>
+        )}
+
+        {visibleSchools.map((sch) => {
+          const count = atRiskStudents.filter((st) => st.school === sch.code).length;
+          const active = selectedSchool === sch.code;
+          return (
+            <button
+              key={sch.code}
+              type="button"
+              onClick={() => setSelectedSchool(sch.code)}
+              className={`text-left p-4 rounded-2xl border bg-white shadow-sm transition ${
+                active
+                  ? "border-rose-500 ring-2 ring-rose-500/20"
+                  : "border-slate-200/80 hover:border-slate-300"
+              }`}
+            >
+              <span
+                className={`inline-block text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${getSchoolBadgeClass(
+                  sch.code
+                )}`}
+              >
+                {sch.code}
+              </span>
+              <div className="text-2xl font-black text-slate-900 mt-1.5">{count}</div>
+              <div className="text-[11px] text-slate-500 truncate">{sch.name}</div>
+            </button>
+          );
+        })}
+      </div>
+
       {/* At-Risk Cards List */}
       <div className="space-y-4">
-        {atRiskStudents.length === 0 ? (
+        {filteredAtRisk.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center text-xs text-slate-400">
             <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
-            <h3 className="text-base font-bold text-slate-900">Zero At-Risk Students</h3>
+            <h3 className="text-base font-bold text-slate-900">
+              Zero At-Risk Students{selectedSchool !== "ALL" ? ` in ${selectedSchool}` : ""}
+            </h3>
             <p className="mt-1 text-slate-500">All learners currently meet habit consistency and score thresholds.</p>
           </div>
         ) : (
-          atRiskStudents.map((st) => (
+          filteredAtRisk.map((st) => (
             <div
               key={st.id}
               className="bg-white rounded-2xl border-l-4 border-l-rose-500 border border-slate-200/80 p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
@@ -122,6 +196,15 @@ export default function AdminAtRiskPage() {
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-bold text-slate-900">{st.name}</span>
+                  {st.school && (
+                    <span
+                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${getSchoolBadgeClass(
+                        st.school
+                      )}`}
+                    >
+                      {st.school}
+                    </span>
+                  )}
                   <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600">
                     {st.batchName}
                   </span>

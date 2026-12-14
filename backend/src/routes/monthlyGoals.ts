@@ -8,7 +8,6 @@ const router = Router();
 router.use(requireAuth);
 
 function canManageSobMonthlyGoals(user: NonNullable<Express.Request["user"]>): boolean {
-  if (user.role === "admin") return true;
   if (user.role === "mentor") {
     const allowed = normalizeSchoolList(user.allowedSchools);
     return allowed.includes("SOB");
@@ -68,24 +67,24 @@ router.get("/", async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/monthly-goals — Only SOB Mentor (with SOB access) or Admin can add SOB monthly goals
+// POST /api/monthly-goals — Only Mentors with SOB access can add SOB monthly goals
 router.post("/", async (req: Request, res: Response) => {
   try {
     const user = req.user!;
     if (!canManageSobMonthlyGoals(user)) {
       res.status(403).json({
-        error: "Forbidden: Only Mentors with SOB access or Admins can add SOB Monthly Goals.",
+        error: "Forbidden: Only Mentors with SOB access can add SOB Monthly Goals.",
       });
       return;
     }
 
-    const { title, description, month, category, priority, school } = req.body;
+    const { title, description, month, category, priority } = req.body;
     if (!title || String(title).trim().length < 3) {
       res.status(400).json({ error: "Monthly goal title must be at least 3 characters." });
       return;
     }
 
-    const targetSchool = user.role === "admin" ? normalizeSchool(school) || "SOB" : "SOB";
+    const targetSchool = "SOB";
     const targetMonth =
       typeof month === "string" && /^\d{4}-\d{2}$/.test(month.trim())
         ? month.trim()
@@ -156,7 +155,7 @@ router.delete("/:id", async (req: Request, res: Response) => {
     const user = req.user!;
     if (!canManageSobMonthlyGoals(user)) {
       res.status(403).json({
-        error: "Forbidden: Only Mentors with SOB access or Admins can delete SOB Monthly Goals.",
+        error: "Forbidden: Only Mentors with SOB access can delete SOB Monthly Goals.",
       });
       return;
     }

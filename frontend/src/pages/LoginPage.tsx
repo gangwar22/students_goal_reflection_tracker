@@ -199,7 +199,7 @@ export default function LoginPage() {
               })}
             </div>
             <span className="text-[11px] text-slate-400 mt-1.5 block">
-              Students must choose SOP, SOF, or SOB to unlock their school courses.
+              Students must choose SOP, SOF, or SOB to join their school.
             </span>
           </div>
 
@@ -290,7 +290,10 @@ export default function LoginPage() {
               <ArrowRight className="w-4 h-4 ml-2" />
             </button>
           </form>
+<<<<<<< HEAD
 
+=======
+>>>>>>> 5a6d525 (Add the changes in admin dashbaord mentor dashboard)
         </div>
       </div>
 

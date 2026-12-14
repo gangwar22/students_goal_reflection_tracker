@@ -5,14 +5,16 @@ import { calculateReflectionStreak, getTodayString, getWeekBoundaries } from "..
 import { statusFromScore } from "../lib/ai-engine";
 import { runWeeklyAnalysisForWeek } from "../lib/analysis-service";
 import { runScheduledJob } from "../lib/cron-jobs";
-import { sendEmailNotification } from "../lib/notifications";
+import { resetComplianceCheckThrottle, sendEmailNotification } from "../lib/notifications";
 import {
   canStaffAccessStudent,
   getStaffAllowedSchools,
   inferBatchSchool,
+  inferStudentSchool,
   normalizeSchool,
   normalizeSchoolList,
   SCHOOL_META,
+  VALID_SCHOOLS,
 } from "../lib/schools";
 
 const router = Router();
@@ -169,11 +171,145 @@ router.get("/overview", requireStaff, async (req: Request, res: Response) => {
   }
 });
 
+function buildAdminStudentRow(
+  s: {
+    id: string;
+    name: string;
+    email: string;
+    selectedSchool: string | null;
+    allowedSchools: string[];
+    mentorId: string | null;
+    isActive: boolean;
+    timezone: string;
+    batch: { id: string; name: string; school: string | null; track: string | null } | null;
+    weeklyReports: { overallPercent: number }[];
+    dailyGoals: { goalDate: string; reflection: unknown | null }[];
+  },
+  todayStr: string
+) {
+  const latestReport = s.weeklyReports[0];
+  const weeklyPercent = latestReport ? Math.round(latestReport.overallPercent) : null;
+
+  const past2Reports = s.weeklyReports.slice(0, 2);
+  const lowScoresFor2Weeks =
+    past2Reports.length >= 2 && past2Reports.every((r) => r.overallPercent < 40);
+
+  const lastDaily = s.dailyGoals[0];
+  const lastActiveDate = lastDaily ? lastDaily.goalDate : null;
+
+  let inactiveDays = 999;
+  if (lastActiveDate) {
+    const lastDate = new Date(lastActiveDate);
+    const today = new Date(todayStr);
+    inactiveDays = Math.floor((today.getTime() - lastDate.getTime()) / (1000 * 60 * 60 * 24));
+  }
+
+  const streak = calculateReflectionStreak(s.dailyGoals as any, s.timezone || "Asia/Kolkata");
+
+  const isAtRisk =
+    (weeklyPercent !== null && weeklyPercent < 40) ||
+    lowScoresFor2Weeks ||
+    inactiveDays >= 3;
+
+  let riskReason = "";
+  if (lowScoresFor2Weeks) {
+    riskReason = "Weekly % below 40 for 2 consecutive weeks";
+  } else if (weeklyPercent !== null && weeklyPercent < 40) {
+    riskReason = "Weekly % below 40%";
+  } else if (inactiveDays >= 3) {
+    riskReason = `No entries for ${inactiveDays >= 999 ? "ever" : `${inactiveDays} days`}`;
+  }
+
+  let monthlyPercent: number | null = null;
+  if (s.weeklyReports.length > 0) {
+    const sum = s.weeklyReports.reduce((acc, r) => acc + r.overallPercent, 0);
+    monthlyPercent = Math.round(sum / s.weeklyReports.length);
+  }
+
+  return {
+    id: s.id,
+    name: s.name,
+    email: s.email,
+    school: inferStudentSchool(s),
+    batchName: s.batch?.name || "Unassigned",
+    mentorId: s.mentorId,
+    weeklyPercent,
+    monthlyPercent,
+    streak,
+    lastActive: lastActiveDate || "Never",
+    inactiveDays,
+    isAtRisk,
+    riskReason,
+    isActive: s.isActive,
+  };
+}
+
+// GET /api/admin/courses — Admin-only: Returns SOP, SOF, and SOB courses with their students
+router.get("/courses", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const todayStr = getTodayString();
+    const allowedSchools = getStaffAllowedSchools(user);
+    const visibleSchools = allowedSchools !== null ? allowedSchools : [...VALID_SCHOOLS];
+
+    const scopedIds = await getScopedStudentIds(user);
+    const where: any = { role: "student" };
+    if (scopedIds !== null) {
+      where.id = { in: scopedIds };
+    }
+
+    const students = await db.user.findMany({
+      where,
+      include: {
+        batch: true,
+        weeklyReports: {
+          where: { status: "done" },
+          orderBy: { generatedAt: "desc" },
+          take: 4,
+        },
+        dailyGoals: {
+          orderBy: { goalDate: "desc" },
+          take: 30,
+          include: { reflection: true },
+        },
+      },
+      orderBy: { name: "asc" },
+    });
+
+    const rows = students.map((s) => buildAdminStudentRow(s, todayStr));
+
+    const courses = visibleSchools.map((code) => {
+      const schoolStudents = rows.filter((r) => r.school === code);
+      const scored = schoolStudents.filter((r) => r.weeklyPercent !== null);
+      const averageWeeklyPercent =
+        scored.length > 0
+          ? Math.round(scored.reduce((sum, r) => sum + (r.weeklyPercent || 0), 0) / scored.length)
+          : 0;
+      const atRiskCount = schoolStudents.filter((r) => r.isAtRisk).length;
+
+      return {
+        code,
+        name: SCHOOL_META[code].name,
+        tagline: SCHOOL_META[code].tagline,
+        studentCount: schoolStudents.length,
+        atRiskCount,
+        averageWeeklyPercent,
+        students: schoolStudents,
+      };
+    });
+
+    res.json({ courses, isAdmin: user.role === "admin" });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // GET /api/admin/students
 router.get("/students", requireStaff, async (req: Request, res: Response) => {
   try {
     const user = req.user!;
     const batchId = req.query.batch as string | undefined;
+    const schoolFilter = normalizeSchool(req.query.school as string | undefined);
     const riskOnly = req.query.risk === "true";
     const searchQuery = (req.query.q as string) || "";
     const todayStr = getTodayString();
@@ -210,63 +346,10 @@ router.get("/students", requireStaff, async (req: Request, res: Response) => {
       orderBy: { name: "asc" },
     });
 
-    const studentRows = students.map((s) => {
-      const latestReport = s.weeklyReports[0];
-      const weeklyPercent = latestReport ? Math.round(latestReport.overallPercent) : null;
-
-      const past2Reports = s.weeklyReports.slice(0, 2);
-      const lowScoresFor2Weeks =
-        past2Reports.length >= 2 && past2Reports.every((r) => r.overallPercent < 40);
-
-      const lastDaily = s.dailyGoals[0];
-      const lastActiveDate = lastDaily ? lastDaily.goalDate : null;
-
-      let inactiveDays = 999;
-      if (lastActiveDate) {
-        const lastDate = new Date(lastActiveDate);
-        const today = new Date(todayStr);
-        inactiveDays = Math.floor((today.getTime() - lastDate.getTime()) / (1000 * 60 * 60 * 24));
-      }
-
-      const streak = calculateReflectionStreak(s.dailyGoals, s.timezone || "Asia/Kolkata");
-
-      const isAtRisk =
-        (weeklyPercent !== null && weeklyPercent < 40) ||
-        lowScoresFor2Weeks ||
-        inactiveDays >= 3;
-
-      let riskReason = "";
-      if (lowScoresFor2Weeks) {
-        riskReason = "Weekly % below 40 for 2 consecutive weeks";
-      } else if (weeklyPercent !== null && weeklyPercent < 40) {
-        riskReason = "Weekly % below 40%";
-      } else if (inactiveDays >= 3) {
-        riskReason = `No entries for ${inactiveDays >= 999 ? "ever" : `${inactiveDays} days`}`;
-      }
-
-      let monthlyPercent: number | null = null;
-      if (s.weeklyReports.length > 0) {
-        const sum = s.weeklyReports.reduce((acc, r) => acc + r.overallPercent, 0);
-        monthlyPercent = Math.round(sum / s.weeklyReports.length);
-      }
-
-      return {
-        id: s.id,
-        name: s.name,
-        email: s.email,
-        batchName: s.batch?.name || "Unassigned",
-        mentorId: s.mentorId,
-        weeklyPercent,
-        monthlyPercent,
-        streak,
-        lastActive: lastActiveDate || "Never",
-        inactiveDays,
-        isAtRisk,
-        riskReason,
-        isActive: s.isActive,
-      };
-    });
-
+    let studentRows = students.map((s) => buildAdminStudentRow(s, todayStr));
+    if (schoolFilter) {
+      studentRows = studentRows.filter((s) => s.school === schoolFilter);
+    }
     const filtered = riskOnly ? studentRows.filter((s) => s.isAtRisk) : studentRows;
     res.json({ students: filtered });
   } catch (error: any) {
@@ -988,6 +1071,7 @@ router.get("/users", requireAdmin, async (_req: Request, res: Response) => {
         selectedSchool: u.selectedSchool || null,
         allowedSchools: Array.isArray(u.allowedSchools) ? u.allowedSchools : [],
         requestedSchool: u.requestedSchool || null,
+        requestedRole: u.requestedRole || null,
         mentorId: u.mentorId,
         mentorName: u.mentorId ? mentorNameMap.get(u.mentorId) || "Assigned" : null,
         isActive: u.isActive,
@@ -1020,19 +1104,30 @@ router.post("/users", requireAdmin, async (req: Request, res: Response) => {
 
     const userRole = role || "student";
     const isSchoolScopedRole = userRole === "student" || userRole === "mentor";
+    const hasExplicitAllowedArray = Array.isArray(allowedSchools);
     const parsedAllowed = normalizeSchoolList(allowedSchools);
     const chosenSchool =
-      normalizeSchool(school) || (parsedAllowed.length > 0 ? parsedAllowed[0] : "SOP");
+      normalizeSchool(school) || (parsedAllowed.length > 0 ? parsedAllowed[0] : null);
     const finalAllowed = isSchoolScopedRole
-      ? parsedAllowed.length > 0
+      ? hasExplicitAllowedArray
         ? parsedAllowed
-        : [chosenSchool]
+        : chosenSchool
+        ? [chosenSchool]
+        : userRole === "student"
+        ? ["SOP"]
+        : []
       : [];
+    const effectiveSelectedSchool =
+      userRole === "student"
+        ? chosenSchool || "SOP"
+        : userRole === "mentor"
+        ? finalAllowed[0] || null
+        : null;
 
     let assignedBatchId = userRole === "student" ? batchId || null : null;
-    if (!assignedBatchId && userRole === "student") {
+    if (!assignedBatchId && userRole === "student" && effectiveSelectedSchool) {
       const batches = await db.batch.findMany({ orderBy: [{ levelOrder: "asc" }, { startDate: "asc" }] });
-      const matched = batches.find((b) => inferBatchSchool(b) === chosenSchool) || batches[0];
+      const matched = batches.find((b) => inferBatchSchool(b) === effectiveSelectedSchool) || batches[0];
       if (matched) assignedBatchId = matched.id;
     }
 
@@ -1044,7 +1139,7 @@ router.post("/users", requireAdmin, async (req: Request, res: Response) => {
         passwordHash,
         role: userRole,
         batchId: assignedBatchId,
-        selectedSchool: isSchoolScopedRole ? chosenSchool : null,
+        selectedSchool: effectiveSelectedSchool,
         allowedSchools: finalAllowed,
         mentorId: userRole === "student" ? mentorId || null : null,
         timezone: "Asia/Kolkata",
@@ -1075,8 +1170,18 @@ router.post("/users", requireAdmin, async (req: Request, res: Response) => {
 // PATCH /api/admin/users
 router.patch("/users", requireAdmin, async (req: Request, res: Response) => {
   try {
-    const { userId, isActive, newPassword, role, batchId, mentorId, allowedSchools, selectedSchool } =
-      req.body;
+    const {
+      userId,
+      isActive,
+      newPassword,
+      role,
+      batchId,
+      mentorId,
+      allowedSchools,
+      selectedSchool,
+      requestedRole,
+      requestedSchool,
+    } = req.body;
 
     if (!userId) {
       res.status(400).json({ error: "userId is required" });
@@ -1095,6 +1200,8 @@ router.patch("/users", requireAdmin, async (req: Request, res: Response) => {
     const data: any = {};
     if (isActive !== undefined) data.isActive = Boolean(isActive);
     if (role) data.role = role;
+    if (requestedRole === null) data.requestedRole = null;
+    if (requestedSchool === null) data.requestedSchool = null;
     if (batchId !== undefined) data.batchId = batchId || null;
     if (mentorId !== undefined) data.mentorId = mentorId || null;
     if (newPassword && String(newPassword).trim().length >= 6) {
@@ -1126,6 +1233,9 @@ router.patch("/users", requireAdmin, async (req: Request, res: Response) => {
         }
 
         const effectiveRole = role || existingUser.role;
+        if (effectiveRole === "mentor") {
+          data.requestedRole = null;
+        }
         if (effectiveRole === "student") {
           const currentBatchSchool = existingUser.batch
             ? inferBatchSchool(existingUser.batch)
@@ -1147,23 +1257,28 @@ router.patch("/users", requireAdmin, async (req: Request, res: Response) => {
         }
 
         const labels = nextAllowed.map((c) => `${c} (${SCHOOL_META[c].name})`).join(", ");
+        const wasPendingMentor =
+          existingUser.requestedRole === "mentor" && effectiveRole === "mentor";
         await db.notification.create({
           data: {
             userId,
-            title:
-              effectiveRole === "mentor"
-                ? "Mentor School Access Updated"
-                : "Course Access Updated by Admin",
+            title: wasPendingMentor
+              ? "Mentor Access Approved!"
+              : effectiveRole === "mentor"
+              ? "Mentor School Access Updated"
+              : "School Access Updated by Admin",
             type: "info",
-            content:
-              effectiveRole === "mentor"
-                ? `Admin granted you Mentor access for school(s): ${labels}. You will now see cohorts and students from these schools.`
-                : `Admin granted you course access for: ${labels}. Open Courses to view your classes.`,
-            link: effectiveRole === "mentor" ? "/admin" : "/app/courses",
+            content: wasPendingMentor
+              ? `Admin approved your Mentor access for ${labels}! You now have full Mentor Console access for your approved school.`
+              : effectiveRole === "mentor"
+              ? `Admin granted you Mentor access for school(s): ${labels}. You will now see cohorts and students from these schools.`
+              : `Admin assigned your school access to: ${labels}.`,
+            link: effectiveRole === "mentor" ? "/admin" : "/app",
             channel: "in-app",
           },
         });
       } else {
+        data.selectedSchool = null;
         data.requestedSchool = null;
       }
     } else if (selectedSchool !== undefined) {
@@ -1176,6 +1291,10 @@ router.patch("/users", requireAdmin, async (req: Request, res: Response) => {
       data,
     });
 
+    if (Array.isArray(allowedSchools)) {
+      resetComplianceCheckThrottle();
+    }
+
     res.json({
       success: true,
       user: {
@@ -1187,6 +1306,7 @@ router.patch("/users", requireAdmin, async (req: Request, res: Response) => {
         selectedSchool: updated.selectedSchool,
         allowedSchools: updated.allowedSchools,
         requestedSchool: updated.requestedSchool,
+        requestedRole: updated.requestedRole,
         mentorId: updated.mentorId,
         isActive: updated.isActive,
       },

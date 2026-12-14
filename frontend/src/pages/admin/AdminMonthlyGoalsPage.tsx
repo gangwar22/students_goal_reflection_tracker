@@ -146,7 +146,7 @@ export default function AdminMonthlyGoalsPage() {
       {!loading && !canManage && (
         <div className="bg-amber-50 border border-amber-200 text-amber-900 p-4 rounded-xl flex items-center space-x-2 text-xs">
           <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
-          <span>Only Mentors with SOB access or Admins can add or edit SOB Monthly Goals.</span>
+          <span>Only Mentors with SOB access can add or edit SOB Monthly Goals.</span>
         </div>
       )}
 

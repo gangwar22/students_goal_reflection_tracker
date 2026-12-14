@@ -1,9 +1,14 @@
 import nodemailer from "nodemailer";
 import db from "./db";
 import { getTodayString, getWeekBoundaries } from "./date-utils";
+import { canStaffAccessStudent, inferStudentSchool } from "./schools";
 
 // Throttle auto compliance check to at most once every 10 minutes
 let lastComplianceCheckAt = 0;
+
+export function resetComplianceCheckThrottle() {
+  lastComplianceCheckAt = 0;
+}
 
 function getFrontendUrl() {
   return (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
@@ -131,6 +136,9 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
   const students = await db.user.findMany({
     where: { role: "student", isActive: true },
     include: {
+      batch: {
+        select: { school: true, name: true, track: true },
+      },
       weeks: {
         where: { weekStart },
         include: { goals: true },
@@ -147,11 +155,12 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
       role: { in: ["admin", "mentor"] },
       isActive: true,
     },
-    select: { id: true, email: true, role: true },
+    select: { id: true, email: true, role: true, allowedSchools: true },
   });
 
   let alertsCreated = 0;
   let emailsSent = 0;
+  const missingByStaff = new Map<string, Set<string>>();
 
   for (const student of students) {
     const currentWeek = student.weeks[0];
@@ -159,14 +168,16 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
     const todayDailyGoals = student.dailyGoals || [];
     const hasDailyGoal = todayDailyGoals.length > 0;
     const hasReflection = todayDailyGoals.some((g) => g.reflection !== null);
+    const studentSchool = inferStudentSchool(student);
 
-    const relevantStaff = staffMembers.filter(
-      (s) => s.role === "admin" || !student.mentorId || student.mentorId === s.id
-    );
+    const relevantStaff = staffMembers.filter((s) => canStaffAccessStudent(s, student));
 
     // Rule 1: Weekly goals below minimum (Monday / Weekly Planning Reminder)
     if (weeklyGoalCount < minWeeklyGoals) {
       for (const staff of relevantStaff) {
+        if (!missingByStaff.has(staff.id)) missingByStaff.set(staff.id, new Set());
+        missingByStaff.get(staff.id)!.add(`${student.name} (${studentSchool} • Weekly ${weeklyGoalCount}/${minWeeklyGoals})`);
+
         const existingAlert = await db.notification.findFirst({
           where: {
             userId: staff.id,
@@ -181,7 +192,7 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
             data: {
               userId: staff.id,
               title: "Monday Weekly Goals Missed",
-              content: `Student ${student.name} (${student.email}) has set ${weeklyGoalCount}/${minWeeklyGoals} required weekly goals for week starting ${weekStart}.`,
+              content: `Student ${student.name} (${student.email}) [${studentSchool}] has set ${weeklyGoalCount}/${minWeeklyGoals} required weekly goals for week starting ${weekStart}.`,
               type: "alert",
               link: `/admin/students/${student.id}`,
               channel: "in-app",
@@ -241,6 +252,11 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
       const todayStart = new Date(`${todayStr}T00:00:00.000Z`);
 
       for (const staff of relevantStaff) {
+        if (!missingByStaff.has(staff.id)) missingByStaff.set(staff.id, new Set());
+        missingByStaff
+          .get(staff.id)!
+          .add(`${student.name} (${studentSchool} • ${!hasDailyGoal ? "No Daily Goals" : "No Reflection"})`);
+
         const existingDailyAlert = await db.notification.findFirst({
           where: {
             userId: staff.id,
@@ -255,7 +271,7 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
             data: {
               userId: staff.id,
               title: "Daily Reflection Inactivity Alert",
-              content: `Student ${student.name} (${student.email}) ${issueDescription} for today (${todayStr}).`,
+              content: `Student ${student.name} (${student.email}) [${studentSchool}] ${issueDescription} for today (${todayStr}).`,
               type: "warning",
               link: `/admin/students/${student.id}`,
               channel: "in-app",
@@ -308,6 +324,35 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
           alertsCreated++;
         }
       }
+    }
+  }
+
+  // Summary notification per Mentor/Admin listing which students haven't filled goals today
+  const todayStart = new Date(`${todayStr}T00:00:00.000Z`);
+  for (const [staffId, studentLabels] of missingByStaff.entries()) {
+    if (studentLabels.size === 0) continue;
+    const existingSummary = await db.notification.findFirst({
+      where: {
+        userId: staffId,
+        title: "Students Missing Goals Summary",
+        sentAt: { gte: todayStart },
+      },
+    });
+    if (!existingSummary) {
+      const namesList = Array.from(studentLabels);
+      const preview = namesList.slice(0, 8).join(", ");
+      const suffix = namesList.length > 8 ? ` +${namesList.length - 8} more` : "";
+      await db.notification.create({
+        data: {
+          userId: staffId,
+          title: "Students Missing Goals Summary",
+          content: `${namesList.length} student(s) have pending goals/reflections (${todayStr}): ${preview}${suffix}.`,
+          type: "alert",
+          link: "/admin/at-risk",
+          channel: "in-app",
+        },
+      });
+      alertsCreated++;
     }
   }
 

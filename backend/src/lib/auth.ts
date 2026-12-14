@@ -18,6 +18,12 @@ if (
 const JWT_SECRET =
   configuredJwtSecret || "ai-weekly-goal-tracker-secret-key-super-secure-2026";
 
+if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
+  console.warn(
+    "[security] JWT_SECRET is not set in production; using default fallback secret. Set JWT_SECRET in your environment."
+  );
+}
+
 export interface TokenPayload {
   userId: string;
   email: string;
@@ -36,6 +42,7 @@ export interface AuthUser {
   selectedSchool: string | null;
   allowedSchools: string[];
   requestedSchool: string | null;
+  requestedRole: string | null;
   timezone: string;
   remindersEnabled: boolean;
   mentorId: string | null;
@@ -112,6 +119,7 @@ export async function getAuthUser(req: Request): Promise<AuthUser | null> {
       selectedSchool: true,
       allowedSchools: true,
       requestedSchool: true,
+      requestedRole: true,
       timezone: true,
       remindersEnabled: true,
       mentorId: true,
@@ -132,6 +140,7 @@ export async function getAuthUser(req: Request): Promise<AuthUser | null> {
     selectedSchool: user.selectedSchool || null,
     allowedSchools: Array.isArray(user.allowedSchools) ? user.allowedSchools : [],
     requestedSchool: user.requestedSchool || null,
+    requestedRole: user.requestedRole || null,
     timezone: user.timezone,
     remindersEnabled: user.remindersEnabled,
     mentorId: user.mentorId,

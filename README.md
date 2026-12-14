@@ -59,6 +59,7 @@ npm run dev
 
 ## Deployment Guide
 
+<<<<<<< HEAD
 ### 1. Create the frontend project on Vercel
 
 Import this repository into Vercel and set:
@@ -67,6 +68,36 @@ Import this repository into Vercel and set:
 - **Framework:** Vite
 - **Install Command:** `npm ci --include=dev`
 - **Build Command:** `npm run build`
+=======
+### Option 1: One-Click Blueprint on Render (`render.yaml`)
+The repository includes a root [`render.yaml`](./render.yaml) defining both `reflectai-backend` (Node web service with `/health` check) and `reflectai-frontend` (static site with SPA rewrite).
+1. Connect this GitHub repo in **Render -> Blueprints**.
+2. Set `DATABASE_URL` (MongoDB Atlas), `FRONTEND_URL`, `BACKEND_URL` on the backend service, and `VITE_API_URL` on the frontend service.
+3. Push schema & optionally seed demo data from `backend/`:
+   ```bash
+   npx prisma db push
+   npm run prisma:seed   # Optional
+   ```
+
+### Option 2: Deploy Backend Separately (Render / Railway / Fly.io / Docker / VPS)
+- **Root Directory:** `backend`
+- **Node Version:** `20+`
+- **Build Command:** `npm ci --include=dev && npm run build` *(using `--include=dev` ensures `prisma` and `typescript` install even if `NODE_ENV=production` is set during build)*
+- **Start Command:** `npm start`
+- **Health Check Path:** `/health`
+- **Docker:** `backend/Dockerfile` is included for container deployments (`docker build -t reflectai-backend ./backend`).
+- **Environment Variables:**
+  - `DATABASE_URL` = Your MongoDB Atlas connection string
+  - `JWT_SECRET` = Strong random secret
+  - `NODE_ENV` = `production`
+  - `FRONTEND_URL` = Your deployed React URL (e.g. `https://reflectai.vercel.app`)
+  - `BACKEND_URL` = Your deployed Backend URL (e.g. `https://reflectai-api.onrender.com`)
+  - Optional: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `RESEND_API_KEY`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`, `CRON_SECRET`
+
+### Option 3: Deploy Frontend Separately (Vercel / Netlify / Cloudflare Pages / Render Static)
+- **Root Directory:** `frontend` (SPA routing pre-configured via `frontend/vercel.json` and `frontend/public/_redirects`)
+- **Build Command:** `npm ci --include=dev && npm run build`
+>>>>>>> 5a6d525 (Add the changes in admin dashbaord mentor dashboard)
 - **Output Directory:** `dist`
 
 The initial Vercel build does not require the API to be live. Set `VITE_API_URL` to the Render service origin after the backend service has been created, then redeploy the frontend.

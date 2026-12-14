@@ -24,6 +24,7 @@ model User {
   selectedSchool   String?   // "SOP", "SOF", "SOB"
   allowedSchools   String[]  @default([])
   requestedSchool  String?   // Pending school request if student selected a locked school
+  requestedRole    String?   // Pending role request, e.g. "mentor"
   timezone         String    @default("Asia/Kolkata")
   remindersEnabled Boolean   @default(true)
   mentorId         String?   @db.ObjectId

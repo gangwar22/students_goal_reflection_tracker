@@ -692,7 +692,7 @@ export default function TodayGoalsPage() {
                   maxLength={2000}
                   value={blockedText}
                   onChange={(e) => handleTextChange("blocked", e.target.value)}
-                  placeholder="e.g. Took 30 minutes debugging dummy data script syntax."
+                  placeholder="e.g. Got stuck on an API validation edge case for 20 minutes."
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>

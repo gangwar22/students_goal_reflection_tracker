@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { User, CheckCircle2, AlertCircle, KeyRound } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { User, CheckCircle2, AlertCircle, KeyRound, Shield, Send, Clock, RefreshCw } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { SCHOOLS, SchoolCode } from "@/lib/schools";
 
 const TIMEZONES = [
   { value: "Asia/Kolkata", label: "Asia/Kolkata (IST - UTC+5:30)" },
@@ -12,6 +14,7 @@ const TIMEZONES = [
 ];
 
 export default function ProfilePage() {
+  const navigate = useNavigate();
   const [user, setUser] = useState<any>(null);
   const [name, setName] = useState("");
   const [timezone, setTimezone] = useState("Asia/Kolkata");
@@ -24,18 +27,53 @@ export default function ProfilePage() {
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [mentorSchool, setMentorSchool] = useState<SchoolCode>("SOP");
+  const [mentorReqBusy, setMentorReqBusy] = useState(false);
+  const [mentorReqMsg, setMentorReqMsg] = useState<string | null>(null);
+
   useEffect(() => {
     apiFetch("/api/auth/me")
       .then((res) => res.json())
       .then((data) => {
         if (data.user) {
-          setUser(data.user);
+          setUser((prev: any) => ({ ...prev, ...data.user }));
           setName(data.user.name || "");
           setTimezone(data.user.timezone || "Asia/Kolkata");
           setRemindersEnabled(data.user.remindersEnabled ?? true);
+          const initSchool = (data.user.requestedSchool || data.user.selectedSchool || "SOP") as SchoolCode;
+          setMentorSchool(initSchool);
         }
       });
   }, []);
+
+  const handleRequestMentorAccess = async () => {
+    setMentorReqBusy(true);
+    setMentorReqMsg(null);
+    setErrorMsg(null);
+    try {
+      const res = await apiFetch("/api/mentor/request-access", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ school: mentorSchool }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Request failed");
+      setUser((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              requestedRole: data.requestedRole,
+              requestedSchool: data.requestedSchool,
+            }
+          : prev
+      );
+      setMentorReqMsg(data.message);
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setMentorReqBusy(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,7 +96,7 @@ export default function ProfilePage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to update profile");
 
-      setUser(data.user);
+      setUser((prev: any) => ({ ...prev, ...data.user }));
       setCurrentPassword("");
       setNewPassword("");
       setSavedMsg("Profile and preferences saved to database!");
@@ -219,6 +257,100 @@ export default function ProfilePage() {
           </div>
         </div>
       </form>
+
+      {/* Request Mentor Access Card */}
+      <div className="bg-white rounded-2xl border border-indigo-200/80 p-6 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center">
+              <Shield className="w-4 h-4 mr-2 text-indigo-600" />
+              Mentor Access Request
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              If you are a Mentor, select your school (SOP, SOF, or SOB) and request Mentor access
+              from Admin. You will get full Mentor access once Admin approves.
+            </p>
+          </div>
+          {user?.requestedRole === "mentor" && user?.requestedSchool && (
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="inline-flex items-center px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
+                <Clock className="w-3.5 h-3.5 mr-1.5 text-amber-600" />
+                Pending for {user.requestedSchool}
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await apiFetch("/api/auth/me");
+                  if (res.ok) {
+                    const data = await res.json();
+                    if (data.user?.role === "mentor" || data.user?.role === "admin") {
+                      navigate("/admin");
+                    } else if (data.user) {
+                      setUser(data.user);
+                    }
+                  }
+                }}
+                className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition"
+              >
+                <RefreshCw className="w-3 h-3 mr-1" />
+                Check Status
+              </button>
+            </div>
+          )}
+        </div>
+
+        {mentorReqMsg && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center">
+            <CheckCircle2 className="w-4 h-4 mr-2 text-emerald-600 shrink-0" />
+            <span>{mentorReqMsg}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-3 gap-2.5">
+          {SCHOOLS.map((sch) => {
+            const active = mentorSchool === sch.code;
+            return (
+              <button
+                key={sch.code}
+                type="button"
+                onClick={() => setMentorSchool(sch.code)}
+                className={`p-3 rounded-xl border text-left transition ${
+                  active
+                    ? "border-indigo-600 bg-indigo-50 ring-2 ring-indigo-500/20"
+                    : "border-slate-200 bg-slate-50 hover:bg-slate-100"
+                }`}
+              >
+                <div
+                  className={`text-sm font-extrabold ${
+                    active ? "text-indigo-700" : "text-slate-900"
+                  }`}
+                >
+                  {sch.code}
+                </div>
+                <div className="text-[10px] text-slate-500 leading-tight mt-0.5">
+                  {sch.shortDesc}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={handleRequestMentorAccess}
+            disabled={mentorReqBusy}
+            className="inline-flex items-center px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-sm transition disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5 mr-1.5" />
+            {mentorReqBusy
+              ? "Sending Request..."
+              : user?.requestedRole === "mentor" && user?.requestedSchool === mentorSchool
+              ? `Resend Mentor Request (${mentorSchool})`
+              : `Request Mentor Access (${mentorSchool})`}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

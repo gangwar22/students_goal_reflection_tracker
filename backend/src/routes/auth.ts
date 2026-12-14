@@ -46,9 +46,10 @@ async function syncStudentSchoolSelection(
 ) {
   if (user.role !== "student") {
     return {
-      selectedSchool: null as string | null,
-      allowedSchools: ["SOP", "SOF", "SOB"],
-      requestedSchool: null as string | null,
+      selectedSchool: user.selectedSchool || null,
+      allowedSchools:
+        user.role === "admin" ? ["SOP", "SOF", "SOB"] : normalizeSchoolList(user.allowedSchools),
+      requestedSchool: user.requestedSchool || null,
       batchId: user.batchId,
       batchName: user.batch?.name || null,
     };
@@ -411,6 +412,10 @@ router.patch("/me", async (req: Request, res: Response) => {
         role: true,
         batchId: true,
         batch: { select: { name: true } },
+        selectedSchool: true,
+        allowedSchools: true,
+        requestedSchool: true,
+        requestedRole: true,
         timezone: true,
         remindersEnabled: true,
         isActive: true,
@@ -432,12 +437,14 @@ router.patch("/me", async (req: Request, res: Response) => {
 
 // POST /api/auth/me (Logout) & POST /api/auth/logout
 router.post("/me", (_req: Request, res: Response) => {
-  res.clearCookie("token", { path: "/" });
+  const { maxAge: _maxAge, ...clearOpts } = getCookieOptions();
+  res.clearCookie("token", clearOpts);
   res.json({ success: true, message: "Logged out" });
 });
 
 router.post("/logout", (_req: Request, res: Response) => {
-  res.clearCookie("token", { path: "/" });
+  const { maxAge: _maxAge, ...clearOpts } = getCookieOptions();
+  res.clearCookie("token", clearOpts);
   res.json({ success: true, message: "Logged out" });
 });
 
@@ -480,7 +487,10 @@ router.post("/forgot", async (req: Request, res: Response) => {
     res.json({
       success: true,
       message: "If an account exists with this email, password reset instructions have been generated.",
-      demoToken: !process.env.RESEND_API_KEY && resetToken ? resetToken : undefined,
+      demoToken:
+        process.env.NODE_ENV !== "production" && !process.env.RESEND_API_KEY && resetToken
+          ? resetToken
+          : undefined,
     });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
@@ -669,8 +679,54 @@ router.post("/google", async (req: Request, res: Response) => {
     let googleId: string | undefined;
     let avatar: string | undefined;
 
+<<<<<<< HEAD
     if (!credential) {
       res.status(400).json({ error: "A verified Google credential is required." });
+=======
+    if (credential) {
+      const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${credential}`);
+      if (!verifyRes.ok) {
+        res.status(401).json({ error: "Google verification failed. Invalid Google ID token." });
+        return;
+      }
+      const googleData: any = await verifyRes.json();
+      if (googleData.email_verified === false || googleData.email_verified === "false") {
+        res.status(401).json({ error: "Google email is not verified." });
+        return;
+      }
+      const expectedClientId = process.env.GOOGLE_CLIENT_ID?.trim();
+      if (expectedClientId && googleData.aud && googleData.aud !== expectedClientId) {
+        res.status(401).json({ error: "Google token audience mismatch." });
+        return;
+      }
+      email = (googleData.email || "").toLowerCase().trim();
+      name = googleData.name || googleData.given_name || email.split("@")[0];
+      googleId = googleData.sub;
+      avatar = googleData.picture;
+    } else if (directEmail) {
+      const oauthConfigured = Boolean(
+        process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()
+      );
+      const allowDemoBypass =
+        process.env.NODE_ENV !== "production" || process.env.ALLOW_DEMO_GOOGLE_BYPASS === "true";
+      if (oauthConfigured || !allowDemoBypass) {
+        res.status(403).json({
+          error: "Direct email sign-in is disabled. Please sign in with email/password or Google OAuth.",
+        });
+        return;
+      }
+      email = String(directEmail).toLowerCase().trim();
+      name = directName?.trim() || email.split("@")[0];
+      const existing = await db.user.findUnique({ where: { email }, select: { role: true } });
+      if (existing && existing.role !== "student") {
+        res.status(403).json({
+          error: "Staff accounts must sign in with password or configured Google OAuth.",
+        });
+        return;
+      }
+    } else {
+      res.status(400).json({ error: "Google credentials or email are required." });
+>>>>>>> 5a6d525 (Add the changes in admin dashbaord mentor dashboard)
       return;
     }
 

@@ -3,9 +3,27 @@ import db from "../lib/db";
 import { requireAuth } from "../lib/auth";
 import { getTodayString } from "../lib/date-utils";
 import { generateMonthlyReportForUser, runWeeklyAnalysisForWeek } from "../lib/analysis-service";
+import { canStaffAccessStudent } from "../lib/schools";
 
 const router = Router();
 router.use(requireAuth);
+
+async function verifyMentorStudentAccess(
+  user: NonNullable<Express.Request["user"]>,
+  targetUserId: string
+): Promise<boolean> {
+  if (user.role !== "mentor") return true;
+  const student = await db.user.findUnique({
+    where: { id: targetUserId },
+    select: {
+      selectedSchool: true,
+      allowedSchools: true,
+      batch: { select: { school: true, name: true, track: true } },
+    },
+  });
+  if (!student) return false;
+  return canStaffAccessStudent(user, student);
+}
 
 // GET /api/reports/monthly
 router.get("/monthly", async (req: Request, res: Response) => {
@@ -14,6 +32,11 @@ router.get("/monthly", async (req: Request, res: Response) => {
     const studentId = req.query.studentId as string | undefined;
     const targetUserId =
       (user.role === "admin" || user.role === "mentor") && studentId ? studentId : user.id;
+
+    if (user.role === "mentor" && !(await verifyMentorStudentAccess(user, targetUserId))) {
+      res.status(403).json({ error: "Forbidden: You do not have school access for this student." });
+      return;
+    }
 
     let month = req.query.month as string | undefined;
     if (!month) {
@@ -34,6 +57,11 @@ router.post("/monthly", async (req: Request, res: Response) => {
     const studentId = req.query.studentId as string | undefined;
     const targetUserId =
       (user.role === "admin" || user.role === "mentor") && studentId ? studentId : user.id;
+
+    if (user.role === "mentor" && !(await verifyMentorStudentAccess(user, targetUserId))) {
+      res.status(403).json({ error: "Forbidden: You do not have school access for this student." });
+      return;
+    }
 
     let month = req.body?.month || (req.query.month as string | undefined);
     if (!month) {
@@ -65,6 +93,11 @@ router.get("/weekly/:weekId", async (req: Request, res: Response) => {
 
     if (week.userId !== user.id && user.role !== "admin" && user.role !== "mentor") {
       res.status(403).json({ error: "Forbidden: Access denied" });
+      return;
+    }
+
+    if (user.role === "mentor" && !(await verifyMentorStudentAccess(user, week.userId))) {
+      res.status(403).json({ error: "Forbidden: You do not have school access for this student." });
       return;
     }
 
@@ -122,6 +155,11 @@ router.post("/weekly/:weekId/analyse", async (req: Request, res: Response) => {
 
     if (week.userId !== user.id && user.role !== "admin" && user.role !== "mentor") {
       res.status(403).json({ error: "Forbidden: Cannot analyze another student's week" });
+      return;
+    }
+
+    if (user.role === "mentor" && !(await verifyMentorStudentAccess(user, week.userId))) {
+      res.status(403).json({ error: "Forbidden: You do not have school access for this student." });
       return;
     }
 
