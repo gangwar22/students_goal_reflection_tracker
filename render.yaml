@@ -18,11 +18,11 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: FRONTEND_URL
-        sync: false
+        value: https://studentsgoalreflectiontracker-5k9v-eight.vercel.app
       - key: CORS_ORIGINS
-        sync: false
+        value: https://studentsgoalreflectiontracker-5k9v-eight.vercel.app,https://studentsgoalreflectiontracker-*.vercel.app,http://localhost:5173
       - key: BACKEND_URL
-        sync: false
+        value: https://students-goal-reflection-tracker-2c02.onrender.com
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET

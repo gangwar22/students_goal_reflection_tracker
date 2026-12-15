@@ -19,6 +19,7 @@ import adminRoutes from "./routes/admin";
 import coursesRoutes from "./routes/courses";
 import monthlyGoalsRoutes from "./routes/monthlyGoals";
 import { startNotificationScheduler } from "./lib/notifications";
+import { isOriginAllowed } from "./lib/origins";
 
 const app = express();
 const PORT = Number(process.env.PORT || 5000);
@@ -67,49 +68,6 @@ setInterval(() => {
     if (entry.resetAt <= now) authRateBuckets.delete(ip);
   }
 }, 5 * 60 * 1000).unref();
-
-function normalizeOrigin(origin: string): string {
-  return origin.trim().replace(/\/+$/, "");
-}
-
-function parseOriginEntries(raw: string | undefined): string[] {
-  return (raw || "")
-    .split(",")
-    .map(normalizeOrigin)
-    .filter((origin) => Boolean(origin) && origin !== "*");
-}
-
-function matchesOriginPattern(origin: string, pattern: string): boolean {
-  if (origin === pattern) return true;
-  if (!pattern.includes("*")) return false;
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]+");
-  return new RegExp(`^${escaped}$`).test(origin);
-}
-
-const allowedOrigins = Array.from(
-  new Set([
-    ...parseOriginEntries(process.env.FRONTEND_URL),
-    ...parseOriginEntries(process.env.CORS_ORIGINS),
-    ...(isProduction ? [] : ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"]),
-  ])
-);
-
-const allowLocalhostCors = !isProduction || process.env.ALLOW_LOCALHOST_CORS !== "false";
-
-function isOriginAllowed(origin: string): boolean {
-  const normalized = normalizeOrigin(origin);
-  if (allowedOrigins.some((pattern) => matchesOriginPattern(normalized, pattern))) {
-    return true;
-  }
-  if (
-    allowLocalhostCors &&
-    (/^https?:\/\/localhost(:\d+)?$/.test(normalized) ||
-      /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(normalized))
-  ) {
-    return true;
-  }
-  return false;
-}
 
 app.use(
   cors({

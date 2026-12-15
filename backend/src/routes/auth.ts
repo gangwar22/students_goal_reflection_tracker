@@ -9,6 +9,7 @@ import {
   signToken,
 } from "../lib/auth";
 import { sendEmailNotification } from "../lib/notifications";
+import { resolveFrontendUrl } from "../lib/origins";
 import {
   inferBatchSchool,
   normalizeSchool,
@@ -124,36 +125,7 @@ async function syncStudentSchoolSelection(
 }
 
 function getFrontendUrl(req?: Request, stateFrontendUrl?: string) {
-  const configuredList = (process.env.FRONTEND_URL || "")
-    .split(",")
-    .map((u) => u.trim().replace(/\/$/, ""))
-    .filter(Boolean);
-  const primaryConfigured = configuredList[0];
-  const isPrimaryLocal =
-    primaryConfigured &&
-    /^http:\/\/(?:localhost|127\.0\.0\.1)(?=:\d+|\/|$)/i.test(primaryConfigured);
-
-  const source = stateFrontendUrl || req?.get("origin") || req?.get("referer");
-  if (source) {
-    try {
-      const origin = new URL(source).origin;
-      if (configuredList.includes(origin)) {
-        return origin;
-      }
-      if (
-        (!primaryConfigured || isPrimaryLocal) &&
-        origin.startsWith("http://") &&
-        (new URL(source).hostname === "localhost" || new URL(source).hostname === "127.0.0.1")
-      ) {
-        return origin;
-      }
-    } catch {
-      // Ignore malformed request metadata
-    }
-  }
-
-  if (primaryConfigured) return primaryConfigured;
-  return "http://localhost:5173";
+  return resolveFrontendUrl(req, stateFrontendUrl);
 }
 
 function getBackendUrl(req: Request) {
@@ -484,7 +456,7 @@ router.post("/forgot", async (req: Request, res: Response) => {
         },
       });
 
-      const frontendUrl = getFrontendUrl();
+      const frontendUrl = getFrontendUrl(req);
       const resetLink = `${frontendUrl}/forgot-password?token=${resetToken}&email=${encodeURIComponent(cleanEmail)}`;
 
       await sendEmailNotification(
