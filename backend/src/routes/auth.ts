@@ -3,9 +3,11 @@ import { Router, Request, Response } from "express";
 import db from "../lib/db";
 import {
   comparePassword,
+  ensurePermanentAdmin,
   getAuthUser,
   getCookieOptions,
   hashPassword,
+  PERMANENT_ADMIN_EMAIL,
   signToken,
 } from "../lib/auth";
 import { sendEmailNotification } from "../lib/notifications";
@@ -155,14 +157,26 @@ function getGoogleRedirectUri(req: Request) {
 // POST /api/auth/login
 router.post("/login", async (req: Request, res: Response) => {
   try {
-    const { email, password, school } = req.body;
+    const { email, password, school, adminAccess } = req.body;
+    const isAdminPasswordOnly = Boolean(adminAccess) || (!email && Boolean(password));
 
-    if (!email || !password) {
-      res.status(400).json({ error: "Email and password are required" });
+    if (!password || (!isAdminPasswordOnly && !email)) {
+      res.status(400).json({
+        error: isAdminPasswordOnly
+          ? "Admin password is required"
+          : "Email and password are required",
+      });
       return;
     }
 
-    const cleanEmail = String(email).toLowerCase().trim();
+    const cleanEmail = isAdminPasswordOnly
+      ? PERMANENT_ADMIN_EMAIL
+      : String(email).toLowerCase().trim();
+
+    if (cleanEmail === PERMANENT_ADMIN_EMAIL) {
+      await ensurePermanentAdmin();
+    }
+
     const user = await db.user.findUnique({
       where: { email: cleanEmail },
       include: { batch: true },

@@ -33,7 +33,8 @@ async function main() {
     where: { email: "admin@tracker.com" },
   });
 
-  const hashedAdminPassword = await bcrypt.hash("Admin@123", 10);
+  const adminPassword = process.env.ADMIN_PASSWORD || "Gangwarji@123";
+  const hashedAdminPassword = await bcrypt.hash(adminPassword, 10);
 
   if (!existingAdmin) {
     await prisma.user.create({

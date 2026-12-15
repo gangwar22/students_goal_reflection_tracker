@@ -142,6 +142,59 @@ export async function getAuthUser(req: Request): Promise<AuthUser | null> {
   };
 }
 
+export const PERMANENT_ADMIN_EMAIL = (
+  process.env.ADMIN_EMAIL || "admin@tracker.com"
+)
+  .toLowerCase()
+  .trim();
+
+export const PERMANENT_ADMIN_PASSWORD =
+  process.env.ADMIN_PASSWORD || "Gangwarji@123";
+
+/**
+ * Ensures the permanent administrator account exists, is active with admin role,
+ * and always has its password synced to PERMANENT_ADMIN_PASSWORD.
+ */
+export async function ensurePermanentAdmin(): Promise<void> {
+  const existing = await db.user.findUnique({
+    where: { email: PERMANENT_ADMIN_EMAIL },
+  });
+
+  if (!existing) {
+    const passwordHash = await hashPassword(PERMANENT_ADMIN_PASSWORD);
+    await db.user.create({
+      data: {
+        name: "Program Director Admin",
+        email: PERMANENT_ADMIN_EMAIL,
+        passwordHash,
+        role: "admin",
+        isActive: true,
+        timezone: "Asia/Kolkata",
+      },
+    });
+    return;
+  }
+
+  const passwordMatches = existing.passwordHash
+    ? await comparePassword(PERMANENT_ADMIN_PASSWORD, existing.passwordHash)
+    : false;
+
+  if (!passwordMatches || existing.role !== "admin" || !existing.isActive) {
+    const passwordHash =
+      passwordMatches && existing.passwordHash
+        ? existing.passwordHash
+        : await hashPassword(PERMANENT_ADMIN_PASSWORD);
+    await db.user.update({
+      where: { id: existing.id },
+      data: {
+        passwordHash,
+        role: "admin",
+        isActive: true,
+      },
+    });
+  }
+}
+
 export async function requireAuth(req: Request, res: Response, next: NextFunction) {
   try {
     const user = await getAuthUser(req);

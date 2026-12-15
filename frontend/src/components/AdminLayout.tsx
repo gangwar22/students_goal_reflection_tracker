@@ -21,12 +21,13 @@ import {
   RefreshCw,
   CheckCircle2,
   Clock,
-  Mail,
   ArrowRight,
   AlertCircle,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import NotificationBell from "@/components/NotificationBell";
-import { apiFetch, clearAuthToken, setAuthToken } from "@/lib/api";
+import { apiFetch, clearAuthToken, parseApiJson, setAuthToken } from "@/lib/api";
 import { SCHOOLS, SchoolCode } from "@/lib/schools";
 
 export default function AdminLayout() {
@@ -37,9 +38,9 @@ export default function AdminLayout() {
   const [loadingUser, setLoadingUser] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  // Direct /admin login form state
-  const [loginEmail, setLoginEmail] = useState("");
+  // Direct /admin password-only login form state
   const [loginPassword, setLoginPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
 
@@ -96,16 +97,16 @@ export default function AdminLayout() {
     };
   }, [mobileOpen]);
 
-  const handleAdminLogin = async (emailVal: string, passwordVal: string) => {
+  const handleAdminLogin = async (passwordVal: string) => {
     setLoginError(null);
     setLoginBusy(true);
     try {
       const res = await apiFetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: emailVal, password: passwordVal }),
+        body: JSON.stringify({ adminAccess: true, password: passwordVal }),
       });
-      const data = await res.json();
+      const data = await parseApiJson(res);
       if (!res.ok) {
         throw new Error(data.error || "Sign in failed");
       }
@@ -115,7 +116,6 @@ export default function AdminLayout() {
         );
       }
       if (data.token) setAuthToken(data.token);
-      setLoginEmail("");
       setLoginPassword("");
       await loadMe();
     } catch (err: any) {
@@ -197,10 +197,10 @@ export default function AdminLayout() {
             </div>
           </div>
           <h1 className="mt-5 text-2xl font-bold tracking-tight text-slate-900">
-            Admin Console Sign In
+            Admin Console
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-slate-500">
-            Sign in with your Admin credentials to open the Admin Dashboard directly.
+            Enter the Admin password to open the Admin Dashboard.
           </p>
         </div>
 
@@ -212,7 +212,7 @@ export default function AdminLayout() {
                   Currently signed in as Student (<strong>{studentSessionEmail}</strong>).
                 </div>
                 <div className="flex items-center justify-between">
-                  <span>Request Mentor access from your Profile, or sign in as Admin below.</span>
+                  <span>Request Mentor access from your Profile, or enter Admin password below.</span>
                   <Link to="/app" className="font-bold text-indigo-700 hover:underline shrink-0 ml-2">
                     Go to Portal &rarr;
                   </Link>
@@ -230,45 +230,35 @@ export default function AdminLayout() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                handleAdminLogin(loginEmail, loginPassword);
+                handleAdminLogin(loginPassword);
               }}
               className="space-y-4"
             >
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                  Admin Email
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                    <Mail className="w-4 h-4" />
-                  </div>
-                  <input
-                    type="email"
-                    required
-                    value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder="Enter admin email"
-                    className="block w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                  Password
+                  Admin Password
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
                     <Lock className="w-4 h-4" />
                   </div>
                   <input
-                    type="password"
+                    type={showPassword ? "text" : "password"}
                     required
+                    autoFocus
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="Enter admin password"
-                    className="block w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition"
+                    className="block w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
               </div>
 

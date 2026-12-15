@@ -20,6 +20,7 @@ import coursesRoutes from "./routes/courses";
 import monthlyGoalsRoutes from "./routes/monthlyGoals";
 import { startNotificationScheduler } from "./lib/notifications";
 import { isOriginAllowed } from "./lib/origins";
+import { ensurePermanentAdmin } from "./lib/auth";
 
 const app = express();
 const PORT = Number(process.env.PORT || 5000);
@@ -159,6 +160,7 @@ const server = app.listen(PORT, "0.0.0.0", async () => {
     await db.$connect();
     await db.$runCommandRaw({ ping: 1 });
     console.log("MongoDB Atlas connected via Prisma.");
+    await ensurePermanentAdmin();
     startNotificationScheduler();
   } catch (err: any) {
     console.error("MongoDB connection error on startup:", err?.message || err);
