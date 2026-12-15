@@ -18,12 +18,6 @@ if (
 const JWT_SECRET =
   configuredJwtSecret || "ai-weekly-goal-tracker-secret-key-super-secure-2026";
 
-if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
-  console.warn(
-    "[security] JWT_SECRET is not set in production; using default fallback secret. Set JWT_SECRET in your environment."
-  );
-}
-
 export interface TokenPayload {
   userId: string;
   email: string;

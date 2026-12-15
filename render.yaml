@@ -9,6 +9,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: "22.14.0"
       - key: PORT
         value: 5000
       - key: DATABASE_URL
@@ -16,6 +18,8 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ORIGINS
         sync: false
       - key: BACKEND_URL
         sync: false
@@ -45,5 +49,7 @@ services:
         source: /*
         destination: /index.html
     envVars:
+      - key: NODE_VERSION
+        value: "22.14.0"
       - key: VITE_API_URL
-        sync: false
+        value: https://students-goal-reflection-tracker-2c02.onrender.com

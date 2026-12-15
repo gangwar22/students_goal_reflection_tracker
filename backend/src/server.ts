@@ -24,9 +24,6 @@ const app = express();
 const PORT = Number(process.env.PORT || 5000);
 const isProduction = process.env.NODE_ENV === "production";
 
-if (isProduction && !process.env.FRONTEND_URL?.trim()) {
-  throw new Error("FRONTEND_URL must be configured in production.");
-}
 if (isProduction && !process.env.DATABASE_URL?.trim()) {
   throw new Error("DATABASE_URL must be configured in production.");
 }
