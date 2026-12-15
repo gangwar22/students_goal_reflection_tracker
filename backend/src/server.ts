@@ -71,29 +71,57 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000).unref();
 
-const allowedOrigins = (
-  process.env.FRONTEND_URL ||
-  "http://localhost:5173,http://localhost:3000"
-)
-  .split(",")
-  .map((o) => o.trim().replace(/\/$/, ""))
-  .filter((origin) => Boolean(origin) && origin !== "*");
+function normalizeOrigin(origin: string): string {
+  return origin.trim().replace(/\/+$/, "");
+}
+
+function parseOriginEntries(raw: string | undefined): string[] {
+  return (raw || "")
+    .split(",")
+    .map(normalizeOrigin)
+    .filter((origin) => Boolean(origin) && origin !== "*");
+}
+
+function matchesOriginPattern(origin: string, pattern: string): boolean {
+  if (origin === pattern) return true;
+  if (!pattern.includes("*")) return false;
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]+");
+  return new RegExp(`^${escaped}$`).test(origin);
+}
+
+const allowedOrigins = Array.from(
+  new Set([
+    ...parseOriginEntries(process.env.FRONTEND_URL),
+    ...parseOriginEntries(process.env.CORS_ORIGINS),
+    ...(isProduction ? [] : ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"]),
+  ])
+);
+
+const allowLocalhostCors = !isProduction || process.env.ALLOW_LOCALHOST_CORS !== "false";
+
+function isOriginAllowed(origin: string): boolean {
+  const normalized = normalizeOrigin(origin);
+  if (allowedOrigins.some((pattern) => matchesOriginPattern(normalized, pattern))) {
+    return true;
+  }
+  if (
+    allowLocalhostCors &&
+    (/^https?:\/\/localhost(:\d+)?$/.test(normalized) ||
+      /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(normalized))
+  ) {
+    return true;
+  }
+  return false;
+}
 
 app.use(
   cors({
     origin: (origin, callback) => {
       if (!origin) return callback(null, true);
-      const normalized = origin.replace(/\/$/, "");
-      if (allowedOrigins.includes(normalized)) {
+      if (isOriginAllowed(origin)) {
         return callback(null, true);
       }
-      if (
-        !isProduction &&
-        (normalized.startsWith("http://localhost:") ||
-          normalized.startsWith("http://127.0.0.1:"))
-      ) {
-        return callback(null, true);
-      }
+      console.warn(`[cors] Blocked origin: ${origin}. Add it to FRONTEND_URL or CORS_ORIGINS.`);
       return callback(null, false);
     },
     credentials: true,

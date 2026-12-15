@@ -124,25 +124,35 @@ async function syncStudentSchoolSelection(
 }
 
 function getFrontendUrl(req?: Request, stateFrontendUrl?: string) {
-  const configured = process.env.FRONTEND_URL?.replace(/\/$/, "");
-  const isConfiguredLocal =
-    configured && /^http:\/\/(?:localhost|127\.0\.0\.1)(?=:\d+|\/|$)/i.test(configured);
+  const configuredList = (process.env.FRONTEND_URL || "")
+    .split(",")
+    .map((u) => u.trim().replace(/\/$/, ""))
+    .filter(Boolean);
+  const primaryConfigured = configuredList[0];
+  const isPrimaryLocal =
+    primaryConfigured &&
+    /^http:\/\/(?:localhost|127\.0\.0\.1)(?=:\d+|\/|$)/i.test(primaryConfigured);
+
   const source = stateFrontendUrl || req?.get("origin") || req?.get("referer");
-  if (source && (!configured || isConfiguredLocal)) {
+  if (source) {
     try {
-      const url = new URL(source);
+      const origin = new URL(source).origin;
+      if (configuredList.includes(origin)) {
+        return origin;
+      }
       if (
-        url.protocol === "http:" &&
-        (url.hostname === "localhost" || url.hostname === "127.0.0.1")
+        (!primaryConfigured || isPrimaryLocal) &&
+        origin.startsWith("http://") &&
+        (new URL(source).hostname === "localhost" || new URL(source).hostname === "127.0.0.1")
       ) {
-        return url.origin;
+        return origin;
       }
     } catch {
-      // Ignore malformed request metadata and use the local development fallback.
+      // Ignore malformed request metadata
     }
   }
 
-  if (configured) return configured;
+  if (primaryConfigured) return primaryConfigured;
   return "http://localhost:5173";
 }
 

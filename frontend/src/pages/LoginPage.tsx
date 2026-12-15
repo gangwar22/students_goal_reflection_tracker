@@ -48,7 +48,12 @@ export default function LoginPage() {
       );
     } else if (errParam === "account_deactivated") {
       setError("Your account is deactivated. Please contact program administration.");
-    } else if (errParam === "google_code_missing" || errParam === "google_token_failed") {
+    } else if (
+      errParam === "google_code_missing" ||
+      errParam === "google_token_failed" ||
+      errParam === "google_profile_failed" ||
+      errParam === "auth_internal"
+    ) {
       setError("Google authentication was cancelled or failed. Please try again.");
     }
   }, [searchParams]);
