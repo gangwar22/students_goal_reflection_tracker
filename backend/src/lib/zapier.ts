@@ -11,6 +11,7 @@ export interface ZapierWebhookPayload {
   event: ZapierReminderEvent;
   timestamp: string;
   recipientName: string;
+  studentName?: string;
   recipientEmail: string;
   recipientRole: "student" | "mentor" | "admin";
   school?: string;
@@ -20,6 +21,8 @@ export interface ZapierWebhookPayload {
   discordMentions?: string[];
   title: string;
   subject: string;
+  pendingTask?: string;
+  dueDate?: string;
   message: string;
   discordMessage?: string;
   actionUrl: string;
@@ -71,15 +74,17 @@ function formatDiscordReminderMessage(payload: ZapierWebhookPayload): string {
   const mention =
     payload.discordMention ||
     formatDiscordMention({
-      name: payload.recipientName,
+      name: payload.studentName || payload.recipientName,
       discordUserId: payload.discordUserId,
       discordUsername: payload.discordUsername,
     });
   const handleNote = payload.discordUsername ? ` (@${payload.discordUsername.replace(/^@+/, "")})` : "";
+  const taskLine = payload.pendingTask ? `\n**Pending Task:** ${payload.pendingTask}` : "";
+  const dueLine = payload.dueDate ? `\n**Due:** ${payload.dueDate}` : "";
 
   return [
     `🔔 **${payload.title}** — ${mention}`,
-    `**Student:** ${payload.recipientName}${handleNote} (${payload.recipientEmail})${schoolBadge}`,
+    `**Student:** ${payload.studentName || payload.recipientName}${handleNote} (${payload.recipientEmail})${schoolBadge}${taskLine}${dueLine}`,
     payload.message,
     `👉 **Fill Now:** ${payload.actionUrl}${dateLine}`,
   ].join("\n");
@@ -192,6 +197,7 @@ export async function sendZapierWebhookEvent(
 
     const enrichedPayload: ZapierWebhookPayload = {
       ...payload,
+      studentName: payload.studentName || payload.recipientName,
       discordMessage: payload.discordMessage || formatDiscordReminderMessage(payload),
     };
 
