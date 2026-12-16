@@ -6,6 +6,8 @@ import { statusFromScore } from "../lib/ai-engine";
 import { runWeeklyAnalysisForWeek } from "../lib/analysis-service";
 import { runScheduledJob } from "../lib/cron-jobs";
 import { resetComplianceCheckThrottle, sendEmailNotification } from "../lib/notifications";
+import { resolveFrontendUrl } from "../lib/origins";
+import { formatDiscordMention, getZapierConfig, isValidWebhookUrl, sendZapierWebhookEvent } from "../lib/zapier";
 import {
   canStaffAccessStudent,
   getStaffAllowedSchools,
@@ -427,6 +429,8 @@ router.post("/students/:id/nudge", requireStaff, async (req: Request, res: Respo
         name: true,
         email: true,
         role: true,
+        discordUserId: true,
+        discordUsername: true,
         selectedSchool: true,
         allowedSchools: true,
         batch: { select: { school: true, name: true, track: true } },
@@ -453,6 +457,26 @@ router.post("/students/:id/nudge", requireStaff, async (req: Request, res: Respo
       `<p>${customMessage}</p>`
     );
 
+    const zapRes = await sendZapierWebhookEvent({
+      event: "manual_nudge",
+      timestamp: new Date().toISOString(),
+      recipientName: student.name,
+      recipientEmail: student.email,
+      recipientRole: "student",
+      school: inferStudentSchool(student),
+      discordUserId: student.discordUserId || null,
+      discordUsername: student.discordUsername || null,
+      discordMention: formatDiscordMention(student),
+      title: "Check-In Nudge from Program Staff",
+      subject: "ReflectAI: Program Check-in Reminder",
+      message: customMessage,
+      actionUrl: `${resolveFrontendUrl(req)}/app/today`,
+      meta: {
+        nudgedByName: user.name,
+        nudgedByRole: user.role,
+      },
+    });
+
     const notification = await db.notification.create({
       data: {
         userId: student.id,
@@ -460,7 +484,7 @@ router.post("/students/:id/nudge", requireStaff, async (req: Request, res: Respo
         type: "reminder",
         content: customMessage,
         link: "/app/today",
-        channel: emailed ? "email" : "in-app",
+        channel: emailed ? "email" : zapRes.ok ? "zapier" : "in-app",
       },
     });
 
@@ -470,14 +494,23 @@ router.post("/students/:id/nudge", requireStaff, async (req: Request, res: Respo
         action: "nudge_at_risk_student",
         entity: "user",
         entityId: student.id,
-        metaJson: JSON.stringify({ studentEmail: student.email, emailed }),
+        metaJson: JSON.stringify({
+          studentEmail: student.email,
+          emailed,
+          zapierSent: zapRes.ok,
+        }),
       },
     });
 
+    const channels = [emailed ? "Email" : null, zapRes.ok ? "Zapier" : null, "In-App"].filter(
+      Boolean
+    );
+
     res.json({
       success: true,
-      message: `Check-in nudge sent to ${student.name} (${emailed ? "Email + In-App" : "In-App Notification"}).`,
+      message: `Check-in nudge sent to ${student.name} (${channels.join(" + ")}).`,
       notification,
+      zapierSent: zapRes.ok,
     });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
@@ -989,10 +1022,21 @@ router.get("/settings", requireAdmin, async (_req: Request, res: Response) => {
           promptVersion: "v1.2",
           aiProvider: "auto",
           leaderboardEnabled: true,
+          zapierEnabled: false,
         },
       });
     }
-    res.json({ settings });
+    const { zapierWebhookSecret, ...safeSettings } = settings;
+    res.json({
+      settings: {
+        ...safeSettings,
+        zapierWebhookSecret: "",
+        hasZapierSecret: Boolean(
+          zapierWebhookSecret?.trim() || process.env.ZAPIER_WEBHOOK_SECRET?.trim()
+        ),
+        envZapierConfigured: Boolean(process.env.ZAPIER_WEBHOOK_URL?.trim()),
+      },
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
@@ -1012,9 +1056,25 @@ router.post("/settings", requireAdmin, async (req: Request, res: Response) => {
       promptVersion,
       aiProvider,
       leaderboardEnabled,
+      zapierEnabled,
+      zapierWebhookUrl,
+      zapierWebhookSecret,
+      clearZapierSecret,
     } = req.body;
 
+    const cleanWebhookUrl = typeof zapierWebhookUrl === "string" ? zapierWebhookUrl.trim() : undefined;
+    if (cleanWebhookUrl && !isValidWebhookUrl(cleanWebhookUrl)) {
+      res.status(400).json({ error: "Zapier Webhook URL must be a valid http:// or https:// URL." });
+      return;
+    }
+
     const existingSettings = await db.systemSetting.findFirst();
+    const nextSecret = clearZapierSecret
+      ? null
+      : typeof zapierWebhookSecret === "string" && zapierWebhookSecret.trim()
+        ? zapierWebhookSecret.trim()
+        : existingSettings?.zapierWebhookSecret ?? null;
+
     const payload = {
       minWeeklyGoals: Number(minWeeklyGoals) || 3,
       maxWeeklyGoals: Number(maxWeeklyGoals) || 10,
@@ -1025,11 +1085,22 @@ router.post("/settings", requireAdmin, async (req: Request, res: Response) => {
       promptVersion: promptVersion || "v1.2",
       aiProvider: aiProvider || "auto",
       leaderboardEnabled: leaderboardEnabled !== undefined ? Boolean(leaderboardEnabled) : true,
+      zapierEnabled:
+        zapierEnabled !== undefined
+          ? Boolean(zapierEnabled)
+          : existingSettings?.zapierEnabled ?? false,
+      zapierWebhookUrl:
+        cleanWebhookUrl !== undefined
+          ? cleanWebhookUrl || null
+          : existingSettings?.zapierWebhookUrl ?? null,
+      zapierWebhookSecret: nextSecret,
     };
 
     const updated = existingSettings
       ? await db.systemSetting.update({ where: { id: existingSettings.id }, data: payload })
       : await db.systemSetting.create({ data: payload });
+
+    const { zapierWebhookSecret: savedSecret, ...safeUpdated } = updated;
 
     await db.auditLog.create({
       data: {
@@ -1037,13 +1108,89 @@ router.post("/settings", requireAdmin, async (req: Request, res: Response) => {
         action: "update_system_settings",
         entity: "system_settings",
         entityId: updated.id,
-        metaJson: JSON.stringify(updated),
+        metaJson: JSON.stringify(safeUpdated),
       },
     });
 
-    res.json({ settings: updated, message: "Settings saved successfully" });
+    res.json({
+      settings: {
+        ...safeUpdated,
+        zapierWebhookSecret: "",
+        hasZapierSecret: Boolean(
+          savedSecret?.trim() || process.env.ZAPIER_WEBHOOK_SECRET?.trim()
+        ),
+        envZapierConfigured: Boolean(process.env.ZAPIER_WEBHOOK_URL?.trim()),
+      },
+      message: "Settings saved successfully",
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/admin/zapier/test
+router.post("/zapier/test", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const user = req.user!;
+    const currentConfig = await getZapierConfig();
+    const webhookUrl = (
+      typeof req.body?.zapierWebhookUrl === "string" && req.body.zapierWebhookUrl.trim()
+        ? req.body.zapierWebhookUrl.trim()
+        : currentConfig.webhookUrl
+    ).trim();
+
+    if (!isValidWebhookUrl(webhookUrl)) {
+      res.status(400).json({
+        error: "Enter a valid Zapier Catch Hook URL (e.g. https://hooks.zapier.com/hooks/catch/...) before testing.",
+      });
+      return;
+    }
+
+    const webhookSecret =
+      typeof req.body?.zapierWebhookSecret === "string" && req.body.zapierWebhookSecret.trim()
+        ? req.body.zapierWebhookSecret.trim()
+        : currentConfig.webhookSecret;
+
+    const result = await sendZapierWebhookEvent(
+      {
+        event: "zapier_test",
+        timestamp: new Date().toISOString(),
+        recipientName: user.name,
+        recipientEmail: user.email,
+        recipientRole: "admin",
+        school: "SOP",
+        title: "ReflectAI Zapier Test Reminder",
+        subject: "ReflectAI Reminder Automation Connected",
+        message: "Test reminder payload from ReflectAI Admin Settings. Your Zapier Catch Hook is working!",
+        actionUrl: `${resolveFrontendUrl(req)}/app/today`,
+        date: getTodayString("Asia/Kolkata"),
+        weekStart: getWeekBoundaries(undefined, "Asia/Kolkata").weekStart,
+        meta: {
+          minWeeklyGoals: 3,
+          reminderTime: "20:00",
+          triggeredBy: user.email,
+        },
+      },
+      {
+        enabled: true,
+        webhookUrl,
+        webhookSecret,
+      }
+    );
+
+    if (!result.ok) {
+      res.status(502).json({
+        error: result.error || "Failed to reach Zapier webhook URL",
+      });
+      return;
+    }
+
+    res.json({
+      success: true,
+      message: `Test reminder event delivered to Zapier (HTTP ${result.status || 200}). Check your Zapier "Test trigger" tab!`,
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || "Zapier test failed" });
   }
 });
 

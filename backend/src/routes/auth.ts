@@ -359,7 +359,15 @@ router.patch("/me", async (req: Request, res: Response) => {
       return;
     }
 
-    const { name, timezone, remindersEnabled, currentPassword, newPassword } = req.body;
+    const {
+      name,
+      timezone,
+      remindersEnabled,
+      discordUserId,
+      discordUsername,
+      currentPassword,
+      newPassword,
+    } = req.body;
     const updateData: any = {};
 
     if (typeof name === "string" && name.trim().length >= 2) {
@@ -376,6 +384,27 @@ router.patch("/me", async (req: Request, res: Response) => {
     }
     if (typeof remindersEnabled === "boolean") {
       updateData.remindersEnabled = remindersEnabled;
+    }
+    if (discordUserId !== undefined) {
+      const cleanedId = String(discordUserId ?? "")
+        .trim()
+        .replace(/^<@!?/, "")
+        .replace(/>$/, "");
+      if (cleanedId && !/^\d{17,20}$/.test(cleanedId)) {
+        res.status(400).json({
+          error:
+            "Discord User ID must be a 17-20 digit numeric ID (Enable Developer Mode in Discord -> Copy User ID).",
+        });
+        return;
+      }
+      updateData.discordUserId = cleanedId || null;
+    }
+    if (discordUsername !== undefined) {
+      const cleanedUsername = String(discordUsername ?? "")
+        .trim()
+        .replace(/^@+/, "")
+        .slice(0, 64);
+      updateData.discordUsername = cleanedUsername || null;
     }
 
     if (newPassword) {
@@ -414,6 +443,8 @@ router.patch("/me", async (req: Request, res: Response) => {
         requestedRole: true,
         timezone: true,
         remindersEnabled: true,
+        discordUserId: true,
+        discordUsername: true,
         isActive: true,
       },
     });

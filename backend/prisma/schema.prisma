@@ -27,6 +27,8 @@ model User {
   requestedRole    String?   // Pending role request, e.g. "mentor"
   timezone         String    @default("Asia/Kolkata")
   remindersEnabled Boolean   @default(true)
+  discordUserId    String?
+  discordUsername  String?
   mentorId         String?   @db.ObjectId
   resetToken       String?
   resetTokenExpires DateTime?
@@ -283,6 +285,9 @@ model SystemSetting {
   promptVersion          String  @default("v1.2")
   aiProvider             String  @default("auto") // "auto", "mock", "claude", "gemini"
   leaderboardEnabled     Boolean @default(true)
+  zapierEnabled          Boolean @default(false)
+  zapierWebhookUrl       String?
+  zapierWebhookSecret    String?
 }
 
 model MentorComment {

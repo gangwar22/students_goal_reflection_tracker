@@ -1,7 +1,10 @@
 import { Router, Request, Response } from "express";
 import db from "../lib/db";
-import { requireAuth, requireStaff } from "../lib/auth";
-import { checkAndDispatchComplianceNotifications } from "../lib/notifications";
+import { getAuthUser, requireAuth, requireStaff } from "../lib/auth";
+import {
+  checkAndDispatchComplianceNotifications,
+  getPendingComplianceSummary,
+} from "../lib/notifications";
 
 const router = Router();
 
@@ -63,6 +66,32 @@ router.patch("/", requireAuth, async (req: Request, res: Response) => {
     res.status(400).json({ error: "Missing id or markAllRead" });
   } catch (error: any) {
     res.status(500).json({ error: error.message || "Failed to update notification" });
+  }
+});
+
+// GET /api/notifications/zapier/pending
+router.get("/zapier/pending", async (req: Request, res: Response) => {
+  try {
+    const authHeader = req.headers.authorization;
+    const headerSecret = req.headers["x-cron-secret"];
+    const cronSecret = process.env.CRON_SECRET?.trim();
+    const hasValidCronSecret = Boolean(
+      cronSecret &&
+        (authHeader === `Bearer ${cronSecret}` || headerSecret === cronSecret)
+    );
+
+    if (!hasValidCronSecret) {
+      const user = await getAuthUser(req);
+      if (!user || (user.role !== "admin" && user.role !== "mentor")) {
+        res.status(401).json({ error: "Unauthorized: Staff login or valid CRON_SECRET required" });
+        return;
+      }
+    }
+
+    const summary = await getPendingComplianceSummary();
+    res.json({ success: true, ...summary });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || "Failed to fetch pending reminder summary" });
   }
 });
 

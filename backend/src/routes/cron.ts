@@ -8,10 +8,14 @@ const router = Router();
 router.post("/run", async (req: Request, res: Response) => {
   try {
     const authHeader = req.headers.authorization;
-    const cronSecret = process.env.CRON_SECRET;
+    const headerSecret = req.headers["x-cron-secret"];
+    const cronSecret = process.env.CRON_SECRET?.trim();
 
     let actorId = "system-cron";
-    const hasValidCronSecret = cronSecret && authHeader === `Bearer ${cronSecret}`;
+    const hasValidCronSecret = Boolean(
+      cronSecret &&
+        (authHeader === `Bearer ${cronSecret}` || headerSecret === cronSecret)
+    );
 
     if (!hasValidCronSecret) {
       const user = await getAuthUser(req);

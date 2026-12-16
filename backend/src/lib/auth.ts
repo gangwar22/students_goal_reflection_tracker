@@ -39,6 +39,8 @@ export interface AuthUser {
   requestedRole: string | null;
   timezone: string;
   remindersEnabled: boolean;
+  discordUserId: string | null;
+  discordUsername: string | null;
   mentorId: string | null;
   isActive: boolean;
 }
@@ -116,6 +118,8 @@ export async function getAuthUser(req: Request): Promise<AuthUser | null> {
       requestedRole: true,
       timezone: true,
       remindersEnabled: true,
+      discordUserId: true,
+      discordUsername: true,
       mentorId: true,
       isActive: true,
     },
@@ -137,6 +141,8 @@ export async function getAuthUser(req: Request): Promise<AuthUser | null> {
     requestedRole: user.requestedRole || null,
     timezone: user.timezone,
     remindersEnabled: user.remindersEnabled,
+    discordUserId: user.discordUserId || null,
+    discordUsername: user.discordUsername || null,
     mentorId: user.mentorId,
     isActive: user.isActive,
   };

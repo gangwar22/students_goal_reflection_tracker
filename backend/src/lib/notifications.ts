@@ -1,7 +1,9 @@
 import nodemailer from "nodemailer";
 import db from "./db";
 import { getTodayString, getWeekBoundaries } from "./date-utils";
+import { resolveFrontendUrl } from "./origins";
 import { canStaffAccessStudent, inferStudentSchool } from "./schools";
+import { formatDiscordMention, getZapierConfig, sendZapierWebhookEvent } from "./zapier";
 
 // Throttle auto compliance check to at most once every 10 minutes
 let lastComplianceCheckAt = 0;
@@ -11,7 +13,7 @@ export function resetComplianceCheckThrottle() {
 }
 
 function getFrontendUrl() {
-  return (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+  return resolveFrontendUrl();
 }
 
 export function isEmailConfigured(): boolean {
@@ -118,9 +120,18 @@ export async function sendEmailNotification(to: string, subject: string, html: s
  * 2. Daily goals or reflection missed -> Warning Admin/Mentor + Email & In-App Daily Reflection Reminder to student
  */
 export async function checkAndDispatchComplianceNotifications(options?: { force?: boolean }) {
+  const zapierConfig = await getZapierConfig();
+  const zapierConfigured = Boolean(zapierConfig.enabled && zapierConfig.webhookUrl);
   const nowMs = Date.now();
   if (!options?.force && nowMs - lastComplianceCheckAt < 10 * 60 * 1000) {
-    return { skipped: true, alertsCreated: 0, emailsSent: 0, emailConfigured: isEmailConfigured() };
+    return {
+      skipped: true,
+      alertsCreated: 0,
+      emailsSent: 0,
+      zapierSent: 0,
+      emailConfigured: isEmailConfigured(),
+      zapierConfigured,
+    };
   }
   lastComplianceCheckAt = nowMs;
 
@@ -155,12 +166,14 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
       role: { in: ["admin", "mentor"] },
       isActive: true,
     },
-    select: { id: true, email: true, role: true, allowedSchools: true },
+    select: { id: true, name: true, email: true, role: true, allowedSchools: true },
   });
 
   let alertsCreated = 0;
   let emailsSent = 0;
+  let zapierSent = 0;
   const missingByStaff = new Map<string, Set<string>>();
+  const missingMentionsByStaff = new Map<string, Set<string>>();
 
   for (const student of students) {
     const currentWeek = student.weeks[0];
@@ -169,6 +182,7 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
     const hasDailyGoal = todayDailyGoals.length > 0;
     const hasReflection = todayDailyGoals.some((g) => g.reflection !== null);
     const studentSchool = inferStudentSchool(student);
+    const studentMention = formatDiscordMention(student);
 
     const relevantStaff = staffMembers.filter((s) => canStaffAccessStudent(s, student));
 
@@ -177,6 +191,8 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
       for (const staff of relevantStaff) {
         if (!missingByStaff.has(staff.id)) missingByStaff.set(staff.id, new Set());
         missingByStaff.get(staff.id)!.add(`${student.name} (${studentSchool} • Weekly ${weeklyGoalCount}/${minWeeklyGoals})`);
+        if (!missingMentionsByStaff.has(staff.id)) missingMentionsByStaff.set(staff.id, new Set());
+        missingMentionsByStaff.get(staff.id)!.add(`${studentMention} (${student.name} • ${studentSchool} • Weekly ${weeklyGoalCount}/${minWeeklyGoals})`);
 
         const existingAlert = await db.notification.findFirst({
           where: {
@@ -228,6 +244,35 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
           );
           if (emailed) emailsSent++;
 
+          if (zapierConfigured) {
+            const zapRes = await sendZapierWebhookEvent(
+              {
+                event: "weekly_reminder",
+                timestamp: new Date().toISOString(),
+                recipientName: student.name,
+                recipientEmail: student.email,
+                recipientRole: "student",
+                school: studentSchool,
+                discordUserId: student.discordUserId || null,
+                discordUsername: student.discordUsername || null,
+                discordMention: studentMention,
+                title: "Monday Weekly Goals Reminder",
+                subject: "ReflectAI Reminder: Set Your Weekly Goals!",
+                message: msg,
+                actionUrl: `${frontendUrl}/app/weekly-goals`,
+                date: todayStr,
+                weekStart,
+                meta: {
+                  weeklyGoalCount,
+                  minWeeklyGoals,
+                  lockTime,
+                },
+              },
+              zapierConfig
+            );
+            if (zapRes.ok) zapierSent++;
+          }
+
           await db.notification.create({
             data: {
               userId: student.id,
@@ -256,6 +301,10 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
         missingByStaff
           .get(staff.id)!
           .add(`${student.name} (${studentSchool} • ${!hasDailyGoal ? "No Daily Goals" : "No Reflection"})`);
+        if (!missingMentionsByStaff.has(staff.id)) missingMentionsByStaff.set(staff.id, new Set());
+        missingMentionsByStaff
+          .get(staff.id)!
+          .add(`${studentMention} (${student.name} • ${studentSchool} • ${!hasDailyGoal ? "No Daily Goals" : "No Reflection"})`);
 
         const existingDailyAlert = await db.notification.findFirst({
           where: {
@@ -311,6 +360,35 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
           );
           if (emailed) emailsSent++;
 
+          if (zapierConfigured) {
+            const zapRes = await sendZapierWebhookEvent(
+              {
+                event: "daily_reminder",
+                timestamp: new Date().toISOString(),
+                recipientName: student.name,
+                recipientEmail: student.email,
+                recipientRole: "student",
+                school: studentSchool,
+                discordUserId: student.discordUserId || null,
+                discordUsername: student.discordUsername || null,
+                discordMention: studentMention,
+                title: "Daily Reflection Reminder",
+                subject: `ReflectAI Reminder: ${!hasDailyGoal ? "Log Today's Goals & Reflection" : "Submit Your Daily Reflection"}`,
+                message: msg,
+                actionUrl: `${frontendUrl}/app/today`,
+                date: todayStr,
+                weekStart,
+                meta: {
+                  hasDailyGoal,
+                  hasReflection,
+                  reminderTime,
+                },
+              },
+              zapierConfig
+            );
+            if (zapRes.ok) zapierSent++;
+          }
+
           await db.notification.create({
             data: {
               userId: student.id,
@@ -342,17 +420,48 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
       const namesList = Array.from(studentLabels);
       const preview = namesList.slice(0, 8).join(", ");
       const suffix = namesList.length > 8 ? ` +${namesList.length - 8} more` : "";
+      const summaryContent = `${namesList.length} student(s) have pending goals/reflections (${todayStr}): ${preview}${suffix}.`;
       await db.notification.create({
         data: {
           userId: staffId,
           title: "Students Missing Goals Summary",
-          content: `${namesList.length} student(s) have pending goals/reflections (${todayStr}): ${preview}${suffix}.`,
+          content: summaryContent,
           type: "alert",
           link: "/admin/at-risk",
           channel: "in-app",
         },
       });
       alertsCreated++;
+
+      if (zapierConfigured) {
+        const staff = staffMembers.find((s) => s.id === staffId);
+        const mentionList = Array.from(missingMentionsByStaff.get(staffId) || []);
+        if (staff?.email) {
+          const zapRes = await sendZapierWebhookEvent(
+            {
+              event: "staff_missing_summary",
+              timestamp: new Date().toISOString(),
+              recipientName: staff.name || staff.role,
+              recipientEmail: staff.email,
+              recipientRole: staff.role as "admin" | "mentor",
+              discordMentions: mentionList,
+              title: "Students Missing Goals Summary",
+              subject: `ReflectAI Alert: ${namesList.length} Student(s) Pending Goals/Reflection (${todayStr})`,
+              message: summaryContent,
+              actionUrl: `${frontendUrl}/admin/at-risk`,
+              date: todayStr,
+              weekStart,
+              meta: {
+                pendingStudentsCount: namesList.length,
+                pendingStudentsPreview: namesList.slice(0, 20),
+                pendingDiscordMentions: mentionList.slice(0, 20),
+              },
+            },
+            zapierConfig
+          );
+          if (zapRes.ok) zapierSent++;
+        }
+      }
     }
   }
 
@@ -362,8 +471,71 @@ export async function checkAndDispatchComplianceNotifications(options?: { force?
     staffNotified: staffMembers.length,
     alertsCreated,
     emailsSent,
+    zapierSent,
     emailConfigured: isEmailConfigured(),
+    zapierConfigured,
     date: todayStr,
+  };
+}
+
+/**
+ * Returns live pending compliance summary (for Zapier scheduled digest / lookup triggers).
+ */
+export async function getPendingComplianceSummary() {
+  const settings = await db.systemSetting.findFirst();
+  const minWeeklyGoals = settings?.minWeeklyGoals || 3;
+  const lockTime = settings?.lockTime || "Monday 23:59";
+  const reminderTime = settings?.reminderTime || "20:00";
+
+  const todayStr = getTodayString("Asia/Kolkata");
+  const { weekStart } = getWeekBoundaries(undefined, "Asia/Kolkata", lockTime);
+  const frontendUrl = getFrontendUrl();
+
+  const students = await db.user.findMany({
+    where: { role: "student", isActive: true },
+    include: {
+      batch: { select: { school: true, name: true, track: true } },
+      weeks: { where: { weekStart }, include: { goals: true } },
+      dailyGoals: { where: { goalDate: todayStr }, include: { reflection: true } },
+    },
+  });
+
+  const pendingStudents = students
+    .map((student) => {
+      const weeklyGoalCount = student.weeks[0]?.goals?.length || 0;
+      const hasDailyGoal = student.dailyGoals.length > 0;
+      const hasReflection = student.dailyGoals.some((g) => g.reflection !== null);
+      const missingWeekly = weeklyGoalCount < minWeeklyGoals;
+      const missingDailyGoal = !hasDailyGoal;
+      const missingReflection = hasDailyGoal && !hasReflection;
+      if (!missingWeekly && !missingDailyGoal && !missingReflection) return null;
+
+      return {
+        id: student.id,
+        name: student.name,
+        email: student.email,
+        school: inferStudentSchool(student),
+        discordUserId: student.discordUserId || null,
+        discordUsername: student.discordUsername || null,
+        discordMention: formatDiscordMention(student),
+        remindersEnabled: student.remindersEnabled !== false,
+        weeklyGoalCount,
+        minWeeklyGoals,
+        missingWeekly,
+        missingDailyGoal,
+        missingReflection,
+        actionUrl: missingWeekly ? `${frontendUrl}/app/weekly-goals` : `${frontendUrl}/app/today`,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+  return {
+    date: todayStr,
+    weekStart,
+    reminderTime,
+    lockTime,
+    pendingCount: pendingStudents.length,
+    students: pendingStudents,
   };
 }
 
