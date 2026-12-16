@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import db from "../lib/db";
 import { requireAuth, requireStaff } from "../lib/auth";
+import { notifyUserWithSync, notifyUsersWithSync } from "../lib/notifications";
 import { canStaffAccessStudent, normalizeSchool, SCHOOL_META } from "../lib/schools";
 
 const router = Router();
@@ -89,15 +90,13 @@ router.post("/comments", requireStaff, async (req: Request, res: Response) => {
       },
     });
 
-    await db.notification.create({
-      data: {
-        userId: studentId,
-        title: `New Feedback from ${user.name}`,
-        type: "info",
-        content: String(content).trim().slice(0, 140),
-        link: weekId ? `/app/reports?weekId=${weekId}` : "/app",
-        channel: "in-app",
-      },
+    await notifyUserWithSync({
+      userId: studentId,
+      title: `New Feedback from ${user.name}`,
+      type: "info",
+      content: String(content).trim().slice(0, 140),
+      link: weekId ? `/app/reports?weekId=${weekId}` : "/app",
+      event: "mentor_comment",
     });
 
     res.json({ comment });
@@ -136,15 +135,14 @@ router.post("/request-access", requireAuth, async (req: Request, res: Response) 
     });
 
     if (admins.length > 0) {
-      await db.notification.createMany({
-        data: admins.map((a) => ({
-          userId: a.id,
-          title: `Mentor Access Request: ${targetSchool}`,
-          type: "info",
-          content: `${user.name} (${user.email}) logged in as a student and requested Mentor access for ${targetSchool} (${SCHOOL_META[targetSchool].name}).`,
-          link: "/admin/users",
-          isRead: false,
-        })),
+      await notifyUsersWithSync({
+        userIds: admins.map((a) => a.id),
+        title: `Mentor Access Request: ${targetSchool}`,
+        type: "info",
+        content: `${user.name} (${user.email}) logged in as a student and requested Mentor access for ${targetSchool} (${SCHOOL_META[targetSchool].name}).`,
+        link: "/admin/users",
+        event: "access_update",
+        school: targetSchool,
       });
     }
 
@@ -195,15 +193,14 @@ router.post("/request-school", requireStaff, async (req: Request, res: Response)
     });
 
     if (admins.length > 0) {
-      await db.notification.createMany({
-        data: admins.map((a) => ({
-          userId: a.id,
-          title: `Mentor School Access Request: ${targetSchool}`,
-          type: "info",
-          content: `${user.name} (${user.email}) requested Mentor access to ${targetSchool} (${SCHOOL_META[targetSchool].name}).`,
-          link: "/admin/users",
-          isRead: false,
-        })),
+      await notifyUsersWithSync({
+        userIds: admins.map((a) => a.id),
+        title: `Mentor School Access Request: ${targetSchool}`,
+        type: "info",
+        content: `${user.name} (${user.email}) requested Mentor access to ${targetSchool} (${SCHOOL_META[targetSchool].name}).`,
+        link: "/admin/users",
+        event: "access_update",
+        school: targetSchool,
       });
     }
 

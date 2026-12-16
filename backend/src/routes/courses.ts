@@ -1,7 +1,7 @@
 import { Router, Request, Response } from "express";
 import db from "../lib/db";
 import { requireAuth } from "../lib/auth";
-import { sendEmailNotification } from "../lib/notifications";
+import { notifyUserWithSync, notifyUsersWithSync, sendEmailNotification } from "../lib/notifications";
 import {
   inferBatchSchool,
   normalizeSchool,
@@ -330,15 +330,14 @@ router.post("/request-school", async (req: Request, res: Response) => {
       select: { id: true },
     });
     if (admins.length > 0) {
-      await db.notification.createMany({
-        data: admins.map((a) => ({
-          userId: a.id,
-          title: `School Access Request: ${targetSchool}`,
-          type: "info",
-          content: `${user.name} (${user.email}) requested access to ${targetSchool} (${SCHOOL_META[targetSchool].name}) courses.`,
-          link: "/admin/users",
-          isRead: false,
-        })),
+      await notifyUsersWithSync({
+        userIds: admins.map((a) => a.id),
+        title: `School Access Request: ${targetSchool}`,
+        type: "info",
+        content: `${user.name} (${user.email}) requested access to ${targetSchool} (${SCHOOL_META[targetSchool].name}) courses.`,
+        link: "/admin/users",
+        event: "access_update",
+        school: targetSchool,
       });
     }
 
@@ -398,15 +397,13 @@ router.post("/:batchId/complete", async (req: Request, res: Response) => {
 
     const msg = `Congratulations ${user.name}! You completed "${batch.name}". Next-level courses in ${meta.school} are now unlocked!`;
 
-    await db.notification.create({
-      data: {
-        userId: user.id,
-        title: `${meta.track} Completed!`,
-        type: "info",
-        content: msg,
-        link: "/app/courses",
-        channel: "in-app",
-      },
+    await notifyUserWithSync({
+      userId: user.id,
+      title: `${meta.track} Completed!`,
+      type: "info",
+      content: msg,
+      link: "/app/courses",
+      event: "course_update",
     });
 
     await db.auditLog.create({
@@ -482,15 +479,13 @@ router.post("/:batchId/enroll", async (req: Request, res: Response) => {
       `<p>Hi ${user.name},</p><p>${msg}</p>`
     );
 
-    await db.notification.create({
-      data: {
-        userId: user.id,
-        title: `Enrolled in ${meta.track}`,
-        type: "info",
-        content: msg,
-        link: "/app/weekly-goals",
-        channel: "in-app",
-      },
+    await notifyUserWithSync({
+      userId: user.id,
+      title: `Enrolled in ${meta.track}`,
+      type: "info",
+      content: msg,
+      link: "/app/weekly-goals",
+      event: "course_update",
     });
 
     await db.auditLog.create({

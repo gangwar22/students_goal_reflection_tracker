@@ -7,7 +7,8 @@ export default function AdminSettingsPage() {
     minWeeklyGoals: 3,
     maxWeeklyGoals: 10,
     lockTime: "Monday 23:59",
-    reminderTime: "20:00",
+    dailyGoalReminderTime: "10:00",
+    reminderTime: "21:30",
     scoreThresholdAchieved: 80,
     scoreThresholdPartial: 40,
     promptVersion: "v1.2",
@@ -184,7 +185,24 @@ export default function AdminSettingsPage() {
 
             <div>
               <label className="block font-semibold text-slate-700 uppercase mb-1">
-                Daily Reminder Time (IST)
+                Weekly (Mon) &amp; Daily Goals Reminder Time (IST)
+              </label>
+              <input
+                type="text"
+                value={settings.dailyGoalReminderTime || "10:00"}
+                onChange={(e) =>
+                  setSettings({ ...settings, dailyGoalReminderTime: e.target.value })
+                }
+                className="w-full px-3 py-2 border rounded-xl text-slate-900"
+              />
+              <span className="text-[11px] text-slate-400 block mt-1">
+                Default: 10:00 (10:00 AM IST — Monday weekly + daily goals cutoff)
+              </span>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 uppercase mb-1">
+                Daily Reflection Reminder Time (IST)
               </label>
               <input
                 type="text"
@@ -192,7 +210,9 @@ export default function AdminSettingsPage() {
                 onChange={(e) => setSettings({ ...settings, reminderTime: e.target.value })}
                 className="w-full px-3 py-2 border rounded-xl text-slate-900"
               />
-              <span className="text-[11px] text-slate-400 block mt-1">Default: 20:00 (8:00 PM)</span>
+              <span className="text-[11px] text-slate-400 block mt-1">
+                Default: 21:30 (9:30 PM IST — daily evening reflection cutoff)
+              </span>
             </div>
           </div>
         </div>
@@ -378,7 +398,7 @@ export default function AdminSettingsPage() {
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {[
-            { id: "daily_reminders", label: "8:00 PM Daily Reminders" },
+            { id: "daily_reminders", label: "10 AM Goals / 9:30 PM Reflections" },
             { id: "weekly_analysis", label: "Sunday 11 PM Weekly Audit" },
             { id: "monthly_reports", label: "1st of Month Rollups" },
             { id: "retry_failed", label: "15-Min Failed Retries" },

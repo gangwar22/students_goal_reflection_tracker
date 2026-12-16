@@ -9,6 +9,7 @@ import {
   summarizeMonthlyLearnings,
   WeeklyGoalData,
 } from "./ai-engine";
+import { notifyUserWithSync, notifyUsersWithSync } from "./notifications";
 
 export async function runWeeklyAnalysisForWeek(params: {
   weekId: string;
@@ -239,18 +240,18 @@ export async function runWeeklyAnalysisForWeek(params: {
       }
     }
 
-    // Notify student that report is ready
-    await db.notification.create({
-      data: {
-        userId: week.userId,
-        title: isRerun ? "Weekly Report Re-Analysed" : "Weekly AI Report Ready",
-        type: "report_ready",
-        content: breakdown.hasPlan
-          ? `Your weekly reflection audit for ${week.weekStart} – ${week.weekEnd} is ready! Score: ${Math.round(overallPercent)}%.`
-          : `Your weekly reflection report for ${week.weekStart} – ${week.weekEnd} is ready (no weekly plan set).`,
-        link: `/app/reports?weekId=${week.id}`,
-        channel: "in-app",
-      },
+    // Notify student that report is ready (mirrors to Discord)
+    await notifyUserWithSync({
+      userId: week.userId,
+      title: isRerun ? "Weekly Report Re-Analysed" : "Weekly AI Report Ready",
+      type: "report_ready",
+      content: breakdown.hasPlan
+        ? `Your weekly reflection audit for ${week.weekStart} – ${week.weekEnd} is ready! Score: ${Math.round(overallPercent)}%.`
+        : `Your weekly reflection report for ${week.weekStart} – ${week.weekEnd} is ready (no weekly plan set).`,
+      link: `/app/reports?weekId=${week.id}`,
+      event: "report_ready",
+      pendingTask: `Review Weekly AI Report (${Math.round(overallPercent)}%)`,
+      dueDate: `${week.weekStart} – ${week.weekEnd}`,
     });
 
     await db.auditLog.create({
@@ -321,21 +322,19 @@ export async function runWeeklyAnalysisForWeek(params: {
       }
     }
 
-    // Alert admins
+    // Alert admins (mirrors to Discord)
     const admins = await db.user.findMany({
       where: { role: "admin", isActive: true },
       select: { id: true },
     });
-    for (const adm of admins) {
-      await db.notification.create({
-        data: {
-          userId: adm.id,
-          title: "AI Weekly Report Failed",
-          type: "alert",
-          content: `Weekly report generation failed for ${week.user?.name || week.userId} (Week ${week.weekStart}): ${errMsg.slice(0, 150)}`,
-          link: "/admin/reports",
-          channel: "in-app",
-        },
+    if (admins.length > 0) {
+      await notifyUsersWithSync({
+        userIds: admins.map((a) => a.id),
+        title: "AI Weekly Report Failed",
+        type: "alert",
+        content: `Weekly report generation failed for ${week.user?.name || week.userId} (Week ${week.weekStart}): ${errMsg.slice(0, 150)}`,
+        link: "/admin/reports",
+        event: "website_notification",
       });
     }
 

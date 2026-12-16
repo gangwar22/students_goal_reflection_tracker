@@ -5,6 +5,13 @@ export type ZapierReminderEvent =
   | "weekly_reminder"
   | "staff_missing_summary"
   | "manual_nudge"
+  | "website_notification"
+  | "report_ready"
+  | "monthly_goal_assigned"
+  | "dispute_resolved"
+  | "mentor_comment"
+  | "access_update"
+  | "course_update"
   | "zapier_test";
 
 export interface ZapierWebhookPayload {
@@ -55,7 +62,7 @@ function formatDiscordReminderMessage(payload: ZapierWebhookPayload): string {
   const schoolBadge = payload.school ? ` [${payload.school}]` : "";
   const dateLine = payload.date ? `\n**Date:** ${payload.date} (IST)` : "";
 
-  if (payload.event === "staff_missing_summary" && payload.discordMentions?.length) {
+  if (payload.discordMentions && payload.discordMentions.length > 0) {
     const taggedList = payload.discordMentions
       .slice(0, 20)
       .map((entry) => `• ${entry}`)
@@ -65,9 +72,10 @@ function formatDiscordReminderMessage(payload: ZapierWebhookPayload): string {
         ? `\n...and ${payload.discordMentions.length - 20} more student(s)`
         : "";
     return [
-      `📢 **${payload.title}** (${payload.discordMentions.length} pending)${dateLine}`,
+      `📢 **${payload.title}**${schoolBadge}${dateLine}`,
+      payload.message,
       taggedList + extraCount,
-      `👉 **Review:** ${payload.actionUrl}`,
+      `👉 **Open:** ${payload.actionUrl}`,
     ].join("\n");
   }
 
@@ -79,14 +87,14 @@ function formatDiscordReminderMessage(payload: ZapierWebhookPayload): string {
       discordUsername: payload.discordUsername,
     });
   const handleNote = payload.discordUsername ? ` (@${payload.discordUsername.replace(/^@+/, "")})` : "";
-  const taskLine = payload.pendingTask ? `\n**Pending Task:** ${payload.pendingTask}` : "";
+  const taskLine = payload.pendingTask ? `\n**Task:** ${payload.pendingTask}` : "";
   const dueLine = payload.dueDate ? `\n**Due:** ${payload.dueDate}` : "";
 
   return [
     `🔔 **${payload.title}** — ${mention}`,
-    `**Student:** ${payload.studentName || payload.recipientName}${handleNote} (${payload.recipientEmail})${schoolBadge}${taskLine}${dueLine}`,
+    `**User:** ${payload.studentName || payload.recipientName}${handleNote} (${payload.recipientEmail})${schoolBadge}${taskLine}${dueLine}`,
     payload.message,
-    `👉 **Fill Now:** ${payload.actionUrl}${dateLine}`,
+    `👉 **Open:** ${payload.actionUrl}${dateLine}`,
   ].join("\n");
 }
 

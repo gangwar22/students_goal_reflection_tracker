@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import db from "../lib/db";
 import { requireAuth } from "../lib/auth";
+import { notifyUsersWithSync } from "../lib/notifications";
 
 const router = Router();
 router.use(requireAuth);
@@ -51,16 +52,14 @@ router.post("/:id/dispute", async (req: Request, res: Response) => {
       (s) => s.role === "admin" || !user.mentorId || user.mentorId === s.id
     );
 
-    for (const staffMember of recipients) {
-      await db.notification.create({
-        data: {
-          userId: staffMember.id,
-          title: "New AI Score Dispute Filed",
-          type: "alert",
-          content: `${user.name} disputed score (${goalScore.score}%) on "${goalScore.dailyGoal?.title || "Daily Goal"}": "${String(comment).trim().slice(0, 100)}"`,
-          link: "/admin/disputes",
-          channel: "in-app",
-        },
+    if (recipients.length > 0) {
+      await notifyUsersWithSync({
+        userIds: recipients.map((s) => s.id),
+        title: "New AI Score Dispute Filed",
+        type: "alert",
+        content: `${user.name} disputed score (${goalScore.score}%) on "${goalScore.dailyGoal?.title || "Daily Goal"}": "${String(comment).trim().slice(0, 100)}"`,
+        link: "/admin/disputes",
+        event: "website_notification",
       });
     }
 

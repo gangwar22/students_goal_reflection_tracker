@@ -10,7 +10,7 @@ import {
   PERMANENT_ADMIN_EMAIL,
   signToken,
 } from "../lib/auth";
-import { sendEmailNotification } from "../lib/notifications";
+import { notifyUsersWithSync, sendEmailNotification } from "../lib/notifications";
 import { resolveFrontendUrl } from "../lib/origins";
 import {
   inferBatchSchool,
@@ -101,15 +101,14 @@ async function syncStudentSchoolSelection(
         select: { id: true },
       });
       if (admins.length > 0) {
-        await db.notification.createMany({
-          data: admins.map((a) => ({
-            userId: a.id,
-            title: `School Access Request: ${chosen}`,
-            type: "info",
-            content: `${user.name} (${user.email}) selected ${chosen} (${SCHOOL_META[chosen].name}) and requested class access.`,
-            link: "/admin/users",
-            isRead: false,
-          })),
+        await notifyUsersWithSync({
+          userIds: admins.map((a) => a.id),
+          title: `School Access Request: ${chosen}`,
+          type: "info",
+          content: `${user.name} (${user.email}) selected ${chosen} (${SCHOOL_META[chosen].name}) and requested class access.`,
+          link: "/admin/users",
+          event: "access_update",
+          school: chosen,
         });
       }
     }

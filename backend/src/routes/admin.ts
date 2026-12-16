@@ -5,7 +5,11 @@ import { calculateReflectionStreak, getTodayString, getWeekBoundaries } from "..
 import { statusFromScore } from "../lib/ai-engine";
 import { runWeeklyAnalysisForWeek } from "../lib/analysis-service";
 import { runScheduledJob } from "../lib/cron-jobs";
-import { resetComplianceCheckThrottle, sendEmailNotification } from "../lib/notifications";
+import {
+  notifyUserWithSync,
+  resetComplianceCheckThrottle,
+  sendEmailNotification,
+} from "../lib/notifications";
 import { resolveFrontendUrl } from "../lib/origins";
 import { formatDiscordMention, getZapierConfig, isValidWebhookUrl, sendZapierWebhookEvent } from "../lib/zapier";
 import {
@@ -756,14 +760,13 @@ router.post("/disputes/:id", requireStaff, async (req: Request, res: Response) =
         },
       });
 
-      await db.notification.create({
-        data: {
-          userId: dispute.userId,
-          title: "Score Dispute Reviewed",
-          type: "alert",
-          content: `Your score dispute was reviewed. Decision: Score upheld. Note: ${adminNotes || "No change made."}`,
-          link: `/app/reports?weekId=${weekId}`,
-        },
+      await notifyUserWithSync({
+        userId: dispute.userId,
+        title: "Score Dispute Reviewed",
+        type: "alert",
+        content: `Your score dispute was reviewed. Decision: Score upheld. Note: ${adminNotes || "No change made."}`,
+        link: `/app/reports?weekId=${weekId}`,
+        event: "dispute_resolved",
       });
 
       res.json({ dispute: updatedDispute, message: "Dispute rejected" });
@@ -884,14 +887,13 @@ router.post("/disputes/:id", requireStaff, async (req: Request, res: Response) =
       },
     });
 
-    await db.notification.create({
-      data: {
-        userId: dispute.userId,
-        title: "Score Dispute Resolved",
-        type: "dispute_resolved",
-        content: `Your score dispute was resolved! Score updated to ${newScore}%. Weekly total recalculated to ${recalculatedPercent}%.`,
-        link: `/app/reports?weekId=${weekId}`,
-      },
+    await notifyUserWithSync({
+      userId: dispute.userId,
+      title: "Score Dispute Resolved",
+      type: "dispute_resolved",
+      content: `Your score dispute was resolved! Score updated to ${newScore}%. Weekly total recalculated to ${recalculatedPercent}%.`,
+      link: `/app/reports?weekId=${weekId}`,
+      event: "dispute_resolved",
     });
 
     await db.auditLog.create({
@@ -1019,7 +1021,8 @@ router.get("/settings", requireAdmin, async (_req: Request, res: Response) => {
           minWeeklyGoals: 3,
           maxWeeklyGoals: 10,
           lockTime: "Monday 23:59",
-          reminderTime: "20:00",
+          dailyGoalReminderTime: "10:00",
+          reminderTime: "21:30",
           scoreThresholdAchieved: 80,
           scoreThresholdPartial: 40,
           promptVersion: "v1.2",
@@ -1053,6 +1056,7 @@ router.post("/settings", requireAdmin, async (req: Request, res: Response) => {
       minWeeklyGoals,
       maxWeeklyGoals,
       lockTime,
+      dailyGoalReminderTime,
       reminderTime,
       scoreThresholdAchieved,
       scoreThresholdPartial,
@@ -1082,7 +1086,8 @@ router.post("/settings", requireAdmin, async (req: Request, res: Response) => {
       minWeeklyGoals: Number(minWeeklyGoals) || 3,
       maxWeeklyGoals: Number(maxWeeklyGoals) || 10,
       lockTime: lockTime || "Monday 23:59",
-      reminderTime: reminderTime || "20:00",
+      dailyGoalReminderTime: dailyGoalReminderTime || "10:00",
+      reminderTime: reminderTime || "21:30",
       scoreThresholdAchieved: Number(scoreThresholdAchieved) || 80,
       scoreThresholdPartial: Number(scoreThresholdPartial) || 40,
       promptVersion: promptVersion || "v1.2",
@@ -1419,23 +1424,21 @@ router.patch("/users", requireAdmin, async (req: Request, res: Response) => {
         const labels = nextAllowed.map((c) => `${c} (${SCHOOL_META[c].name})`).join(", ");
         const wasPendingMentor =
           existingUser.requestedRole === "mentor" && effectiveRole === "mentor";
-        await db.notification.create({
-          data: {
-            userId,
-            title: wasPendingMentor
-              ? "Mentor Access Approved!"
-              : effectiveRole === "mentor"
-              ? "Mentor School Access Updated"
-              : "School Access Updated by Admin",
-            type: "info",
-            content: wasPendingMentor
-              ? `Admin approved your Mentor access for ${labels}! You now have full Mentor Console access for your approved school.`
-              : effectiveRole === "mentor"
-              ? `Admin granted you Mentor access for school(s): ${labels}. You will now see cohorts and students from these schools.`
-              : `Admin assigned your school access to: ${labels}.`,
-            link: effectiveRole === "mentor" ? "/admin" : "/app",
-            channel: "in-app",
-          },
+        await notifyUserWithSync({
+          userId,
+          title: wasPendingMentor
+            ? "Mentor Access Approved!"
+            : effectiveRole === "mentor"
+            ? "Mentor School Access Updated"
+            : "School Access Updated by Admin",
+          type: "info",
+          content: wasPendingMentor
+            ? `Admin approved your Mentor access for ${labels}! You now have full Mentor Console access for your approved school.`
+            : effectiveRole === "mentor"
+            ? `Admin granted you Mentor access for school(s): ${labels}. You will now see cohorts and students from these schools.`
+            : `Admin assigned your school access to: ${labels}.`,
+          link: effectiveRole === "mentor" ? "/admin" : "/app",
+          event: "access_update",
         });
       } else {
         data.selectedSchool = null;

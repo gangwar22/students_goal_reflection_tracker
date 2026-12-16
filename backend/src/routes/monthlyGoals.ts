@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import db from "../lib/db";
 import { requireAuth } from "../lib/auth";
 import { getTodayString } from "../lib/date-utils";
+import { notifyUsersWithSync } from "../lib/notifications";
 import { getStaffAllowedSchools, inferStudentSchool, normalizeSchool, normalizeSchoolList } from "../lib/schools";
 
 const router = Router();
@@ -183,16 +184,16 @@ router.post("/", async (req: Request, res: Response) => {
     });
 
     if (filteredIds.length > 0) {
-      await db.notification.createMany({
-        data: filteredIds.map((studentId) => ({
-          userId: studentId,
-          title: `New ${targetSchool} Monthly Goal (${targetMonth})`,
-          type: "info",
-          content: `${user.name} assigned a monthly goal to you: "${created.title}"`,
-          link: "/app/monthly",
-          channel: "in-app",
-          isRead: false,
-        })),
+      await notifyUsersWithSync({
+        userIds: filteredIds,
+        title: `New ${targetSchool} Monthly Goal (${targetMonth})`,
+        type: "info",
+        content: `${user.name} assigned a monthly goal to you: "${created.title}"`,
+        link: "/app/monthly",
+        event: "monthly_goal_assigned",
+        school: targetSchool,
+        pendingTask: `Complete Monthly Goal: ${created.title}`,
+        dueDate: `Month ${targetMonth}`,
       });
     }
 
@@ -256,16 +257,16 @@ router.patch("/:id/students", async (req: Request, res: Response) => {
     });
 
     if (newlyAddedIds.length > 0) {
-      await db.notification.createMany({
-        data: newlyAddedIds.map((studentId) => ({
-          userId: studentId,
-          title: `New SOB Monthly Goal (${existing.month})`,
-          type: "info",
-          content: `${user.name} assigned you the monthly goal: "${existing.title}"`,
-          link: "/app/monthly",
-          channel: "in-app",
-          isRead: false,
-        })),
+      await notifyUsersWithSync({
+        userIds: newlyAddedIds,
+        title: `New SOB Monthly Goal (${existing.month})`,
+        type: "info",
+        content: `${user.name} assigned you the monthly goal: "${existing.title}"`,
+        link: "/app/monthly",
+        event: "monthly_goal_assigned",
+        school: "SOB",
+        pendingTask: `Complete Monthly Goal: ${existing.title}`,
+        dueDate: `Month ${existing.month}`,
       });
     }
 

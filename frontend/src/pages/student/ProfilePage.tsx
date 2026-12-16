@@ -256,9 +256,11 @@ export default function ProfilePage() {
 
             <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
               <div>
-                <span className="font-semibold text-slate-800 block">Daily 8:00 PM Reflection Reminder</span>
+                <span className="font-semibold text-slate-800 block">
+                  Goal &amp; Reflection Reminders (10:00 AM &amp; 9:30 PM IST)
+                </span>
                 <span className="text-slate-500 text-[11px]">
-                  Receive notification alert if you haven&apos;t completed today&apos;s reflections by 8 PM.
+                  Receive alerts if Monday weekly goals or daily goals aren&apos;t set by 10:00 AM, or daily reflection isn&apos;t submitted by 9:30 PM IST.
                 </span>
               </div>
               <input
