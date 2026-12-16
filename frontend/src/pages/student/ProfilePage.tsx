@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { User, CheckCircle2, AlertCircle, KeyRound, Shield, Send, Clock, RefreshCw } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { User, CheckCircle2, AlertCircle, KeyRound, Shield, Send, Clock, RefreshCw, MessageSquare } from "lucide-react";
+import { apiFetch, parseApiJson } from "@/lib/api";
 import { SCHOOLS, SchoolCode } from "@/lib/schools";
 
 const TIMEZONES = [
@@ -19,6 +19,8 @@ export default function ProfilePage() {
   const [name, setName] = useState("");
   const [timezone, setTimezone] = useState("Asia/Kolkata");
   const [remindersEnabled, setRemindersEnabled] = useState(true);
+  const [discordUsername, setDiscordUsername] = useState("");
+  const [discordUserId, setDiscordUserId] = useState("");
 
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -33,17 +35,20 @@ export default function ProfilePage() {
 
   useEffect(() => {
     apiFetch("/api/auth/me")
-      .then((res) => res.json())
+      .then((res) => parseApiJson(res))
       .then((data) => {
         if (data.user) {
           setUser((prev: any) => ({ ...prev, ...data.user }));
           setName(data.user.name || "");
           setTimezone(data.user.timezone || "Asia/Kolkata");
           setRemindersEnabled(data.user.remindersEnabled ?? true);
+          setDiscordUsername(data.user.discordUsername || "");
+          setDiscordUserId(data.user.discordUserId || "");
           const initSchool = (data.user.requestedSchool || data.user.selectedSchool || "SOP") as SchoolCode;
           setMentorSchool(initSchool);
         }
-      });
+      })
+      .catch(() => {});
   }, []);
 
   const handleRequestMentorAccess = async () => {
@@ -82,7 +87,13 @@ export default function ProfilePage() {
     setErrorMsg(null);
 
     try {
-      const payload: any = { name, timezone, remindersEnabled };
+      const payload: any = {
+        name,
+        timezone,
+        remindersEnabled,
+        discordUsername: discordUsername.trim(),
+        discordUserId: discordUserId.trim(),
+      };
       if (newPassword.trim()) {
         payload.currentPassword = currentPassword;
         payload.newPassword = newPassword.trim();
@@ -93,10 +104,12 @@ export default function ProfilePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await parseApiJson(res);
       if (!res.ok) throw new Error(data.error || "Failed to update profile");
 
       setUser((prev: any) => ({ ...prev, ...data.user }));
+      setDiscordUsername(data.user?.discordUsername || "");
+      setDiscordUserId(data.user?.discordUserId || "");
       setCurrentPassword("");
       setNewPassword("");
       setSavedMsg("Profile and preferences saved to database!");
@@ -171,6 +184,48 @@ export default function ProfilePage() {
                 value={user?.batchName || "General"}
                 className="w-full px-3 py-2 border rounded-xl bg-slate-50 text-slate-500"
               />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 uppercase mb-1 flex items-center gap-1.5">
+                <MessageSquare className="w-3.5 h-3.5 text-indigo-600" />
+                <span>Discord Username</span>
+              </label>
+              <input
+                type="text"
+                maxLength={64}
+                value={discordUsername}
+                onChange={(e) => setDiscordUsername(e.target.value)}
+                placeholder="e.g. rahul_g"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white text-slate-900"
+              />
+              <span className="text-[11px] text-slate-400 block mt-1">
+                Your Discord handle so mentors and alerts identify you easily.
+              </span>
+            </div>
+
+            <div className="sm:col-span-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
+                <label className="block font-semibold text-slate-700 uppercase">
+                  Discord User ID (for @Tag Mentions in Reminders)
+                </label>
+                {/^\d{17,20}$/.test(discordUserId.trim()) && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-semibold">
+                    Tag Ready: &lt;@{discordUserId.trim()}&gt;
+                  </span>
+                )}
+              </div>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={discordUserId}
+                onChange={(e) => setDiscordUserId(e.target.value)}
+                placeholder="e.g. 123456789012345678 (17-20 digit numeric ID)"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white text-slate-900 font-mono"
+              />
+              <span className="text-[11px] text-slate-400 block mt-1">
+                In Discord: User Settings &rarr; Advanced &rarr; Enable <strong>Developer Mode</strong> &rarr; Right-click your profile &rarr; <strong>Copy User ID</strong>. We tag &lt;@YourID&gt; whenever you miss goals or reflections.
+              </span>
             </div>
           </div>
         </div>
